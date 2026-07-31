@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 Hanbai Han -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>多平台AI对话归档工具</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout" id="layout">
+  <aside id="side">
+    <div class="side-brand">
+      <span class="brand-name" title="多平台AI对话归档工具">MultiChat Archive</span>
+      <!-- 树顶工具组(侧栏打磨轮):排序/全折叠 toggle + 折叠钮(只挪 DOM,id/逻辑一字未动) -->
+      <!-- i18n 2b:本文件全部中文文本/属性值 = pywebviewready 前的兜底,applyLang 覆盖(首屏中文闪烁已裁决接受) -->
+      <span class="brand-tools">
+        <button id="btn-sort" class="icobtn brand-tool" title="倒序" data-i18n-title="sort.desc">⇅</button>
+        <button id="btn-fold" class="icobtn brand-tool" title="全部展开" data-i18n-title="fold.expandAll"></button>
+        <button id="btn-collapse" class="icobtn brand-collapse" title="收起侧栏" data-i18n-title="side.collapse">⬅</button>
+      </span>
+    </div>
+    <div class="side-search">
+      <input id="search" type="search" placeholder="搜索对话" data-i18n-placeholder="search.placeholder">
+    </div>
+    <div id="nav-home" class="nav-home" data-i18n="nav.home">首页</div>
+    <div id="tree" class="side-tree"></div>
+    <div class="side-bottom">
+      <!-- 纯装饰标识,无交互(v0.9 批B P1 裁决:切换 vault 记 1.1);真实 tooltip 由 app.js 启动时以 vault.tooltip 覆写 -->
+      <span id="vault-name" class="vault" title="数据文件夹" data-i18n-title="vault.tooltipFallback">📁 …</span>
+      <button id="btn-help" class="icobtn" title="版本信息" data-i18n-title="help.title">?</button>
+      <button id="btn-settings" class="icobtn" title="设置" data-i18n-title="settings.title">⚙</button>
+    </div>
+  </aside>
+  <main id="main">
+    <div id="statusbar" class="statusbar" hidden><span id="statusbar-msg"></span><button id="statusbar-close" class="statusbar-close" type="button" title="关闭本条消息" data-i18n-title="common.dismiss">×</button></div>
+    <div id="app"><div class="empty" data-i18n="app.connecting">正在连接后端…</div></div>
+  </main>
+</div>
+<button id="btn-expand" class="icobtn float-expand" hidden title="展开侧栏" data-i18n-title="side.expand">➡</button>
+<script src="../vendor/marked.umd.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

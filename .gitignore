@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+library/
+sources/
+源文件/
+CHANGELOG.md
+config.json
+settings.json
+v2/config.json
+v2/settings.json
+dist/
+build/
+*.log

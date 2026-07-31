@@ -1,0 +1,239 @@
+/* SPDX-FileCopyrightText: 2026 Hanbai Han */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* 多平台AI对话归档工具(MultiChat Archive) · V0.3 皮肤
+   三区布局:左侧可收缩导航树 + 右侧主区。全部颜色走 CSS 变量。
+   配色 = 六个浅色方案::root 为默认「暖纸 warm」,其余五方案以
+   [data-theme=xxx] 整组覆盖(覆盖清单与旧暗色一致:含 marked 生成的
+   pre/table/blockquote/details、气泡、附件 pre,不留死角)。
+   ok/err/shadow 为状态色,六方案同为浅底,统一用 :root 值不逐组覆盖。
+   hex 为初值,Stone 真机验收后可微调。 */
+:root{
+  --bg:#faf9f5; --ink:#3a3733; --accent:#d97757;
+  --card:#ffffff; --line:#e8e4da; --muted:#8a857c;
+  --bubble:#f0ece2; --code-bg:#f3f1ea; --side-bg:#f6f4ee;
+  --hover:#efece2; --active:#e9e5d8; --th-bg:#f5f3ec;
+  --think-bg:#f6f4ee; --quote:#6a655c; --ok:#3d6b35; --err:#a33c2e;
+  --shadow:rgba(0,0,0,.07);
+}
+:root[data-theme="coolgray"]{
+  --bg:#f7f8fa; --ink:#2f3540; --accent:#5b7a9d;
+  --card:#ffffff; --line:#dfe3e9; --muted:#7d8593;
+  --bubble:#eceff3; --code-bg:#eef1f5; --side-bg:#f1f3f6;
+  --hover:#e8ebf0; --active:#dfe4ea; --th-bg:#edf0f4;
+  --think-bg:#f1f3f6; --quote:#5d6572;
+}
+:root[data-theme="celadon"]{
+  --bg:#f3f6f2; --ink:#2e3a32; --accent:#4a7a5f;
+  --card:#ffffff; --line:#dbe4da; --muted:#79857b;
+  --bubble:#e6efe6; --code-bg:#eaf0e9; --side-bg:#edf2ec;
+  --hover:#e4ece3; --active:#dbe6da; --th-bg:#e9efe8;
+  --think-bg:#edf2ec; --quote:#59655b;
+}
+:root[data-theme="almond"]{
+  --bg:#f8f2e9; --ink:#40352a; --accent:#8a5a3c;
+  --card:#fffdf9; --line:#e6dcc9; --muted:#8d8172;
+  --bubble:#f0e6d5; --code-bg:#f1e9da; --side-bg:#f3ecdf;
+  --hover:#ece2d0; --active:#e4d8c2; --th-bg:#f0e8d8;
+  --think-bg:#f3ecdf; --quote:#6b5f4f;
+}
+:root[data-theme="mistblue"]{
+  --bg:#f4f6f8; --ink:#333b47; --accent:#4a5d78;
+  --card:#ffffff; --line:#dce2e9; --muted:#7b8492;
+  --bubble:#e7ecf1; --code-bg:#ebeff4; --side-bg:#eef2f5;
+  --hover:#e5eaef; --active:#dce3ea; --th-bg:#eaeef3;
+  --think-bg:#eef2f5; --quote:#5b6470;
+}
+:root[data-theme="mauve"]{
+  --bg:#f7f4f7; --ink:#3a333a; --accent:#8a6a86;
+  --card:#ffffff; --line:#e5dce4; --muted:#877e86;
+  --bubble:#efe7ee; --code-bg:#f0eaf0; --side-bg:#f2edf2;
+  --hover:#ebe3ea; --active:#e2d8e1; --th-bg:#efe9ee;
+  --think-bg:#f2edf2; --quote:#665d65;
+}
+/* 字号三档(V0.3 二批拉开差距:13/15.5/18,初值可调) */
+:root[data-fontsize="small"] body{font-size:13px;}
+:root[data-fontsize="medium"] body{font-size:15.5px;}
+:root[data-fontsize="large"] body{font-size:18px;}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  /* ★ 2a-T1 判定前提：栈内点名具名 CJK 字体（Noto Sans SC / Microsoft YaHei），
+     CJK 回退从不发生，<html lang> 对正文渲染零影响。
+     若此栈改为通用族收尾（移除具名 CJK 字体），该判定作废，须重跑 2a-T1。 */
+  font-family:system-ui,-apple-system,"Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif;
+  line-height:1.7;font-size:15.5px;}
+
+/* ---------- 三区布局 ---------- */
+.layout{display:flex;height:100vh;overflow:hidden;}
+#side{width:264px;flex:0 0 264px;display:flex;flex-direction:column;
+  background:var(--side-bg);border-right:1px solid var(--line);}
+.layout.collapsed #side{display:none;}
+#main{flex:1;min-width:0;overflow-y:auto;position:relative;user-select:text;}
+#app{max-width:760px;margin:0 auto;padding:26px 24px 90px;}
+.float-expand{position:fixed;left:10px;top:10px;z-index:30;}
+
+/* ---------- 左栏 ---------- */
+.side-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:12px 10px 8px 14px;}
+.brand-name{font-family:Georgia,"Noto Serif SC",serif;font-weight:700;font-size:14.5px;
+  letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  cursor:default;user-select:none;}
+.icobtn{background:none;border:1px solid var(--line);border-radius:8px;
+  padding:4px 9px;cursor:pointer;font:inherit;font-size:13px;color:var(--muted);flex:none;}
+.icobtn:hover{border-color:var(--accent);color:var(--accent);}
+.icobtn.active{border-color:var(--accent);color:var(--accent);}
+.brand-collapse{border:none;padding:2px 7px;font-size:15px;}   /* Claude 式无边框折叠钮,仅样式 */
+.brand-collapse:hover{background:var(--hover);}
+.brand-tools{display:flex;align-items:center;gap:2px;flex:none;}
+.brand-tool{border:none;padding:2px 6px;font-size:13px;}
+.brand-tool:hover{background:var(--hover);}
+.brand-tool svg{display:block;}
+.nav-home{margin:0 8px 4px;padding:6px 12px;border-radius:8px;cursor:pointer;
+  font-size:13.5px;font-weight:600;color:var(--ink);user-select:none;}
+.nav-home:hover{background:var(--hover);}
+.nav-home.active{background:var(--active);}
+.toolbtn{background:var(--card);border:1px solid var(--line);border-radius:8px;
+  padding:7px 18px;cursor:pointer;font:inherit;font-size:13.5px;color:var(--ink);
+  white-space:nowrap;}
+.toolbtn:hover:not(:disabled){border-color:var(--accent);color:var(--accent);}
+.toolbtn:disabled{opacity:.45;cursor:default;}
+.home-actions{display:flex;gap:12px;justify-content:center;margin-top:18px;}
+/* v0.9 批D:导出范围选择区整体复用定位器三类(.home-locator/.hc-title/.loc-row,
+   1.1 同款 panel 不新造防漂移;1.2 各排 .loc-row 左缘天然同缩进)。
+   本区仅存两条自有覆盖: */
+.export-range .toolbtn{padding:4px 14px;font-size:13px;}
+.side-search{padding:4px 10px 8px;}
+#search{width:100%;padding:6px 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--card);color:var(--ink);font:inherit;font-size:13px;outline:none;}
+#search:focus{border-color:var(--accent);}
+.side-tree{flex:1;overflow-y:auto;padding:2px 8px 10px;}
+.side-bottom{display:flex;align-items:center;gap:6px;padding:9px 10px;
+  border-top:1px solid var(--line);}
+.vault{flex:1;color:var(--muted);font-size:12px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;cursor:default;user-select:none;}
+
+/* ---------- 时间分组树 ---------- */
+.t-group{margin:2px 0;}
+.t-head{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;
+  cursor:pointer;font-size:12.5px;color:var(--muted);user-select:none;white-space:nowrap;}
+.t-head:hover{background:var(--hover);}
+.t-arrow{display:inline-block;width:12px;flex:none;transition:transform .12s;}
+.t-group.closed>.t-head .t-arrow{transform:rotate(-90deg);}
+.t-group.closed>.t-items{display:none;}
+.t-src>.t-head{font-weight:700;color:var(--ink);font-size:13px;
+  letter-spacing:.02em;}
+.t-year>.t-head{font-weight:600;color:var(--quote);font-size:12.5px;}
+.t-src>.t-items,.t-year>.t-items{padding-left:10px;}
+.t-cnt{color:var(--muted);font-weight:400;font-size:11px;}
+.t-item{display:flex;gap:7px;padding:4px 8px 4px 26px;border-radius:8px;cursor:pointer;
+  font-size:13px;color:var(--ink);align-items:baseline;}
+.t-item:hover{background:var(--hover);}
+.t-item.active{background:var(--active);font-weight:600;}
+.t-date{color:var(--muted);font-size:11px;flex:none;font-variant-numeric:tabular-nums;}
+.t-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.t-empty{color:var(--muted);font-size:13px;padding:16px 12px;}
+
+/* ---------- 主区通用 ---------- */
+/* v0.9 批B B-1:独立定位小矩形条,悬浮于主内容区中心——与侧栏开合解耦。
+   旧形态 sticky 于 #main 内,收侧栏后主区左移,条的左端顶到视口边,
+   被 .float-expand(fixed left:10px, z-index:30)压住。
+   宽度上限 calc(100vw - 108px):两侧恒留 54px,任何视口宽都不与左上悬浮钮相交。
+   ★ 动态居中(B-1 收尾):并排态主区被 #side 挤右,视口居中会偏离内容列
+   → 默认中心右移 132px(= #side 宽 264px 的一半,⚠️ 同源耦合:改侧栏宽必须
+   同步改这里,探针断言的是「条中心==#main 中心」这一性质故不受累);
+   收起态(.layout.collapsed,含 700px 窄窗自动收)主区=全视口,回视口居中。 */
+.statusbar{position:fixed;top:10px;left:calc(50% + 132px);transform:translateX(-50%);
+  z-index:40;background:var(--bg);border:1px solid var(--line);border-radius:10px;
+  box-shadow:0 2px 10px rgba(0,0,0,.08);
+  padding:8px 18px;font-size:13px;color:var(--ok);
+  max-width:min(640px,calc(100vw - 372px));   /* 372 = 侧栏264 + 两侧54×2 */
+  overflow-wrap:anywhere;   /* 长无空格串(路径/URL 详情)必须可断行,否则文字画出条外,max-width 拦不住 */
+  padding-right:36px;}   /* B-1 收尾:为绝对定位的 × 留避让区(× 脱流后不再占文字流位置) */
+.layout.collapsed .statusbar{left:50%;max-width:min(640px,calc(100vw - 108px));}
+.statusbar.err{color:var(--err);}
+/* B-1 收尾:× 脱离文字流钉条子右上角(红态多行曾把 float 的 × 挤到第二排末尾)。
+   单行多行同一位置;文字避让走 .statusbar 的 padding-right:36px。
+   字号 14px 本轮不动(裁决:位置修完 Stone 重判尺寸,一次只动一个变量)。 */
+.statusbar-close{position:absolute;top:8px;right:12px;border:0;background:none;
+  color:inherit;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;opacity:.55;}
+.statusbar-close:hover{opacity:1;}
+.empty{color:var(--muted);text-align:center;padding:60px 0;}
+.back{color:var(--accent);text-decoration:none;font-size:14px;}
+.back:hover{text-decoration:underline;}
+.conv-title{font-family:Georgia,"Noto Serif SC",serif;font-size:1.65em;
+  margin:12px 0 4px;line-height:1.35;}
+.conv-meta{color:var(--muted);font-size:13px;margin-bottom:30px;}
+.home{text-align:center;padding-top:36px;}
+.home-lockup{background:transparent;border:0;padding:8px 0 20px;}
+#app-logo{display:block;width:min(460px,100%);height:auto;margin:0 auto;}
+.home-card{max-width:420px;margin:22px auto 0;text-align:left;
+  background:transparent;box-shadow:none;
+  border:0.5px solid rgba(20,25,40,0.12);border-radius:14px;
+  padding:16px 22px;font-size:14.5px;}
+.hc-title{color:var(--muted);font-size:12.5px;letter-spacing:.06em;margin-bottom:8px;}
+.hc-row{margin:4px 0;}
+
+/* ---------- 首页时间轴定位器(方案一口径:透明底+发丝边,药丸全走主题变量) ---------- */
+.home-locator{max-width:420px;margin:18px auto 0;text-align:left;
+  background:transparent;box-shadow:none;
+  border:0.5px solid rgba(20,25,40,0.12);border-radius:14px;
+  padding:14px 22px 16px;font-size:14.5px;}
+.loc-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
+.loc-btn{background:var(--card);border:1px solid var(--line);border-radius:999px;
+  padding:4px 14px;cursor:pointer;font:inherit;font-size:13px;color:var(--ink);}
+.loc-btn:hover{border-color:var(--accent);color:var(--accent);}
+.loc-btn.on{background:var(--active);border-color:var(--accent);font-weight:600;}
+.loc-cnt{color:var(--muted);font-size:11.5px;font-weight:400;}
+.t-head.loc-flash{animation:locflash 1.2s ease-out;}
+@keyframes locflash{0%{background:var(--active);}100%{background:transparent;}}
+
+/* ---------- 对话正文(marked 输出全走变量,暗色下同步) ---------- */
+.msg{margin-bottom:26px;overflow-wrap:break-word;}
+.msg.human{background:var(--bubble);border-radius:14px;padding:6px 18px;}
+.msg>:first-child,.msg p:first-child{margin-top:8px;}
+p{margin:8px 0;}
+h1,h2,h3,h4{line-height:1.4;margin:18px 0 8px;}
+.msg h1{font-size:1.35em}.msg h2{font-size:1.2em}.msg h3{font-size:1.06em}.msg h4{font-size:1em}
+a{color:var(--accent);}
+pre{background:var(--code-bg);border:1px solid var(--line);border-radius:10px;
+  padding:13px 16px;overflow-x:auto;font-size:.84em;line-height:1.55;margin:10px 0;}
+code{font-family:Consolas,"Cascadia Mono","Courier New",monospace;}
+p code,li code,td code,h1 code,h2 code,h3 code{background:var(--code-bg);
+  padding:1px 5px;border-radius:5px;font-size:.88em;}
+blockquote{margin:8px 0;padding:1px 14px;border-left:3px solid var(--line);color:var(--quote);}
+ul,ol{margin:8px 0;padding-left:26px;}
+li{margin:3px 0;}
+hr{border:none;border-top:1px solid var(--line);margin:20px 0;}
+table{border-collapse:collapse;font-size:.9em;margin:10px 0;
+  display:block;overflow-x:auto;max-width:100%;}
+th,td{border:1px solid var(--line);padding:6px 12px;text-align:left;}
+th{background:var(--th-bg);}
+details.think{background:var(--think-bg);border:1px solid var(--line);border-radius:10px;
+  padding:9px 14px;margin:10px 0;font-size:.9em;color:var(--quote);}
+details.think summary{cursor:pointer;color:var(--muted);font-size:.87em;user-select:none;}
+.tool{color:var(--muted);font-size:.87em;margin:8px 0;}
+.attach{font-size:.9em;margin:8px 0;color:var(--quote);}
+.attach-desc{color:var(--muted);}
+img{max-width:100%;}
+
+/* ---------- 附件主区面板 ---------- */
+.att-title{font-family:Georgia,"Noto Serif SC",serif;font-size:1.3em;margin:12px 0 4px;
+  overflow-wrap:break-word;}
+.att-meta{color:var(--muted);font-size:13px;margin-bottom:22px;}
+.att-pre{white-space:pre;overflow-x:auto;tab-size:4;margin:0;
+  font-family:Consolas,"Cascadia Mono","Courier New",monospace;
+  font-size:.84em;line-height:1.55;background:var(--code-bg);
+  border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
+.att-img{max-width:100%;display:block;margin:0 auto;}
+.att-err{color:var(--err);font-size:14.5px;}
+
+/* ---------- 关于 / 设置面板 ---------- */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:22px 26px;margin-top:14px;}
+.panel h2{margin-top:0;font-family:Georgia,"Noto Serif SC",serif;}
+.set-row{display:flex;align-items:center;gap:12px;margin:16px 0;flex-wrap:wrap;}
+.set-label{width:64px;color:var(--muted);font-size:14px;flex:none;}
+.set-btn{background:var(--bg);border:1px solid var(--line);border-radius:8px;
+  padding:5px 16px;cursor:pointer;font:inherit;font-size:13.5px;color:var(--ink);}
+.set-btn:hover{border-color:var(--accent);}
+.set-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600;}
