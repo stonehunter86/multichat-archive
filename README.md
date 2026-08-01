@@ -16,12 +16,6 @@ This tool gives you one archive that you own: offline, provider-neutral, and you
 
 ---
 
-## Screenshots
-
-<!-- TODO: screenshots must be produced from synthetic sample data only. -->
-
----
-
 ## What it does
 
 - **Merges** official exports from Claude, DeepSeek, and ChatGPT into one archive
@@ -44,6 +38,8 @@ The archive engine itself (`v2/core.py`, `v2/cli.py`) uses only the Python stand
 ---
 
 ## Getting started
+
+There is no prebuilt installer. An unsigned Windows executable triggers SmartScreen and antivirus warnings, which is the wrong first impression for a tool that asks you to hand it your entire conversation history — so this release ships as source. A PyInstaller spec is included under `v2/` if you would rather build your own.
 
 ```
 git clone https://github.com/stonehunter86/multichat-archive
@@ -88,7 +84,7 @@ Your `sources/` folder is never written to.
 
 **Platform detection.** Each export folder is identified by the shape of its data rather than by its filename, so renamed or reorganised folders still work.
 
-**A neutral schema.** Every platform's dialect is translated once, at the edge, into a single provider-neutral structure. Everything downstream — merging, browsing, search, export — sees only that structure. A conversation looks like this:
+**The Munitas schema.** Every platform's dialect is translated once, at the edge, into a single provider-neutral structure: the **Munitas schema** (from Latin *munire* — to fortify, safeguard, protect). Everything downstream — merging, browsing, search, export — sees only that structure. The format is specified independently of this program in [SPEC.md](SPEC.md); the outline below is informative, the specification is normative. A conversation looks like this:
 
 ```json
 {
@@ -127,7 +123,7 @@ Your `sources/` folder is never written to.
 
 **Minimal dependencies.** The engine is standard library only. The frontend has no framework and no build step. The one bundled third-party file is `marked.js`, vendored locally for Markdown rendering.
 
-**Your data outlives this program.** The archive is plain JSON with a documented, provider-neutral structure, and exports to plain Markdown. If this program disappears tomorrow, your archive is still readable by anything.
+**Your data outlives this program.** The archive is plain JSON in a documented, provider-neutral format — the Munitas schema, specified in [SPEC.md](SPEC.md) — and exports to plain Markdown. If this program disappears tomorrow, your archive is still readable by anything, and the format is documented well enough to be reimplemented from scratch.
 
 ---
 
@@ -135,6 +131,7 @@ Your `sources/` folder is never written to.
 
 - **Windows only.** The engine is portable, but the desktop shell is built on WebView2.
 - **Projects are not reconstructed.** The official exports contain project descriptions but do not record which conversation belongs to which project, so that relationship cannot be recovered from the export alone. Conversations that were organised into Claude Projects appear in the archive alongside everything else.
+- **Only the current version of each message is kept.** Provider exports often contain earlier versions of messages that were edited or regenerated. The archive keeps the single conversation thread that was current at export time; the discarded branches are not recoverable from the archive afterwards.
 - **Only three platforms.** Claude, DeepSeek, and ChatGPT. Adding a fourth is a contained change — one translation function — but it needs a real export to work against.
 - **No test suite ships with this release.** See [CONTRIBUTING.md](CONTRIBUTING.md) for why, and for how changes are verified.
 
@@ -148,13 +145,21 @@ Your `sources/` folder is never written to.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) for the full text.
+The software is licensed **GPL-3.0-or-later**. See [LICENSE](LICENSE) for the full text.
+
+The **Munitas specification** ([SPEC.md](SPEC.md)) is licensed **CC BY 4.0**, separately from the software. You are free to implement the schema in any language, for any purpose, with no obligation to this codebase.
 
 Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
-### Name
+### Names
 
-The name "MultiChat Archive" is **not** licensed under the GPL. You are free to use, modify, and redistribute this software under the terms of the GPL, including for commercial purposes; please do so under a different name. This follows the same convention used by Pandoc and CommonMark, and exists so that the name continues to identify one specific thing.
+The names **MultiChat Archive** and **Munitas** are **not** licensed under either the GPL or CC BY 4.0. Those licenses grant rights to the software and to the text of the specification; neither grants rights to a name.
+
+You are free to use, modify, and redistribute this software under the terms of the GPL, including for commercial purposes; please do so under a different name.
+
+You are equally free to implement the Munitas schema independently — the specification exists precisely to make that possible. The name is reserved so that "Munitas" continues to identify the specification published here, and so that a claim of Munitas compatibility remains a claim about a fixed, citable document.
+
+This follows the same convention used by Pandoc and CommonMark, and exists so that the names continue to identify one specific thing.
 
 ---
 

@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
 title: "MultiChat Archive"
-abstract: "A local, offline archive tool that normalizes exported AI chat histories from multiple providers into a single searchable vault."
+abstract: "A local, offline archive tool that normalizes exported AI chat histories from multiple providers into a single searchable vault. Conversations are stored in the Munitas schema, a provider-neutral archival format specified independently of this implementation."
 authors:
   - family-names: Han
     given-names: Hanbai
@@ -10,8 +10,11 @@ authors:
 version: "1.1.0"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/stonehunter86/multichat-archive"
-date-released: 2026-07-31
+date-released: 2026-08-01
 keywords:
   - archiving
   - chat-logs
   - offline
+  - Munitas
+  - data-schema
+  - provider-neutral
