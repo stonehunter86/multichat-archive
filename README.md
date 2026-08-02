@@ -1,5 +1,7 @@
 # MultiChat Archive
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21754119.svg)](https://doi.org/10.5281/zenodo.21754119)
+
 **Every conversation worth keeping**
 
 A local, offline archive for your AI conversations.
@@ -165,7 +167,15 @@ This follows the same convention used by Pandoc and CommonMark, and exists so th
 
 ## Citation
 
-If you use this software in academic work, please cite it — see [CITATION.cff](CITATION.cff).
+If you use this software in academic work, please cite it. Machine-readable metadata is in [CITATION.cff](CITATION.cff).
+
+> Han, H. (2026). *MultiChat Archive*. Zenodo. https://doi.org/10.5281/zenodo.21754119
+
+That is the concept DOI: it always resolves to the latest version. To cite release 1.1.0 specifically, use https://doi.org/10.5281/zenodo.21754120.
+
+The Munitas specification is archived separately and is independently citable:
+
+> Han, H. (2026). *The Munitas Schema* (Version 1). Zenodo. https://doi.org/10.5281/zenodo.21755721
 
 ---
 

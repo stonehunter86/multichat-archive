@@ -7,6 +7,13 @@ authors:
   - family-names: Han
     given-names: Hanbai
     orcid: "https://orcid.org/0009-0004-5931-6744"
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.21754119
+    description: "Concept DOI (resolves to the latest version)"
+  - type: doi
+    value: 10.5281/zenodo.21754120
+    description: "Version DOI (release 1.1.0)"
 version: "1.1.0"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/stonehunter86/multichat-archive"
@@ -18,3 +25,13 @@ keywords:
   - Munitas
   - data-schema
   - provider-neutral
+references:
+  - type: standard
+    title: "The Munitas Schema"
+    authors:
+      - family-names: Han
+        given-names: Hanbai
+        orcid: "https://orcid.org/0009-0004-5931-6744"
+    doi: 10.5281/zenodo.21755721
+    year: 2026
+    license: CC-BY-4.0
