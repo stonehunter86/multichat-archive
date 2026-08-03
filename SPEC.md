@@ -1,6 +1,6 @@
 # The Munitas Schema
 
-**Version 1 · Specification revision 1.0 · 2026-08-01**
+**Version 1 · Specification revision 1.1 · 2026-08-03**
 
 A provider-neutral format for archiving conversations with AI assistants.
 
@@ -8,8 +8,8 @@ A provider-neutral format for archiving conversations with AI assistants.
 
 ## 1. Status of this document
 
-This is the first published revision of the Munitas specification. It describes
-**schema version 1**, which is implemented and in production use by
+This is revision 1.1 of the specification; see Appendix B for the revision history.
+It describes **schema version 1**, which is implemented and in production use by
 [MultiChat Archive](https://github.com/stonehunter86/multichat-archive).
 
 The schema is stable. Revisions to this document may clarify wording, add
@@ -508,11 +508,14 @@ This follows the convention used by Pandoc and CommonMark.
 ## 18. Citation
 
 ```
-Han, H. (2026). The Munitas Schema (Version 1).
+Han, H. (2026). The Munitas Schema (Version 1). Zenodo.
+https://doi.org/10.5281/zenodo.21755722
 ```
 
-A DOI will be assigned when this specification is archived, and this section will
-be updated to include it.
+This specification is archived on Zenodo. Cite it via the concept DOI
+[10.5281/zenodo.21755721](https://doi.org/10.5281/zenodo.21755721), which always
+resolves to the latest revision; this revision is also archived as
+[10.5281/zenodo.21755722](https://doi.org/10.5281/zenodo.21755722).
 
 ---
 
@@ -568,3 +571,4 @@ Informative.
 | Revision | Date | Schema version | Notes |
 |---|---|---|---|
 | 1.0 | 2026-08-01 | 1 | First published revision. |
+| 1.1 | 2026-08-03 | 1 | Added the specification DOI to §18, completed the citation format, and clarified the revision statement in §1. No normative changes. |

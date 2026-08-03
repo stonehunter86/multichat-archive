@@ -7,7 +7,7 @@ Claude 备份工具 · B1 app 壳(pywebview)
 双击开窗 → 浏览/搜索对话 → 两个按钮(扫描合并/导出 md)。
 core.py / cli.py 逻辑一行不改,本文件只做:建窗 + Api 桥(调 core + 组返回值)。
 
-启动:v2\打开app.bat(项目 .venv 的 pythonw,无黑框);打包后双击 exe。
+启动:v2\run.bat(项目 .venv 的 pythonw,无黑框);打包后双击 exe。
 路径两锚(B3,G1 归桶):资源/配置锚 APP_DIR(源码 = 本文件目录,冻结 = exe 目录);
 数据层锚 ROOT(源码 = 项目根即 v2 上一级,冻结 = config.json 的 vault_path)。
 离线:不起 http server,js_api 桥 + 本地文件;marked 本地引入。
@@ -27,12 +27,12 @@ import core
 IS_FROZEN = bool(getattr(sys, "frozen", False))   # B3:PyInstaller 冻结态探测
 APP_DIR = (Path(sys.executable).resolve().parent if IS_FROZEN
            else Path(__file__).resolve().parent)   # 资源/配置锚(G1:APP_DIR 桶)
-APP_VERSION = "1.1.0"   # 公开发行版(2026-07-28 联合实施轮:1.x-2 附件英文化 + 1.x-3 时区;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,probe_b3 断言一致
+APP_VERSION = "1.2.0"   # 公开发行版(2026-07-28:附件英文化 + 时区处理;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,两侧须一致
 
 # ---- 数据层锚(G1:vault_path 桶)。ROOT 家族由 _bind_vault 一次性绑定:
 # 源码态 = v2 上一级(现状,Z3 零变);冻结态 = config.json 的 vault_path;
 # 冻结态无有效 config 时保持 None,由前端启动链第一环 ensure_vault 弹框补齐——
-# 绑定前任何数据 Api 都不该被调(链序前端保证,probe_b3 断言堵 §5.8 沉默)。----
+# 绑定前任何数据 Api 都不该被调(链序前端保证;违反此序属缺陷,不得沉默失败)。----
 ROOT = None
 LIBRARY = None
 MD_DIR = None
@@ -161,7 +161,7 @@ class Api:
                → 写 config → 绑定 ROOT 家族。
         ★ 半态纪律(Stone 2026-07-11):config.json 是提交点,恒最后写——
           建区中途失败时 config 不存在,下次启动重走选择器,mkdir(exist_ok=True)
-          吸收已建目录;半态被下次启动干净识别、自愈,不留模糊态(probe_b3 断言)。
+          吸收已建目录;半态被下次启动干净识别、自愈,不留模糊态(此性质有断言把守)。
         §5.9:mkdir(不可逆副作用)排在用户确认之后;取消路径零副作用。
         初始目录传 APP_DIR:恒存在(exe/源码自身目录),不落 _pick_dir 的 ROOT
         fallback——此刻 ROOT 可能未绑定。"""
@@ -261,7 +261,7 @@ class Api:
     # ---- 两个按钮(写库,锁内;弹框在锁外) ----
 
     def _pick_dir(self, initial):
-        r"""弹目录框(封装供探针桩掉);取消返回 None。只作两按钮方法体第一动作、进 _lock
+        r"""弹目录框(独立封装,便于测试中桩掉);取消返回 None。只作两按钮方法体第一动作、进 _lock
         之前——不持锁弹框(D0-Q2),阻塞在用户身上;零副作用是它能排在全部守卫之前的
         条件(CLAUDE.md §5.9)。初始目录不存在时回退 ROOT:window.py:541-542 会把
         不存在的 directory 静默清空(后端落 HOMEPATH),B3 打包后首跑(无 源文件\)会命中。
@@ -345,7 +345,7 @@ class Api:
                     "updated": sum(m["updated"] for _, m in merge_logs),
                     "skipped": sum(m["skipped"] for _, m in merge_logs),
                     "total": len(library),
-                    "attachments": n_attach,   # D1b-1 加性字段:前端忽略,探针/报告消费
+                    "attachments": n_attach,   # 加性字段:前端忽略,供自动化检查/报告消费
                 }
             except Exception as e:   # 透传通道:统一外框;core.py:465 中文 message 经 detail 透出
                 return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}

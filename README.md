@@ -181,4 +181,4 @@ The Munitas specification is archived separately and is independently citable:
 
 ## Status
 
-Version 1.1.0. The feature set is closed; future releases are corrections and refinements.
+Version 1.2.0. The feature set is closed; future releases are corrections and refinements.

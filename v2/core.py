@@ -189,7 +189,7 @@ def normalize_claude(raw_conv: dict, stats: Counter) -> dict:
     }
 
 
-# ---------------- DeepSeek adapter(依 探针/schema探测报告-20260707,schema 已锁) ----------------
+# ---------------- DeepSeek adapter(依 2026-07-07 对真实导出数据的探测,schema 已锁) ----------------
 
 # DeepSeek fragments type → 公共块映射。
 # ⚠️ SEARCH/TOOL_OPEN/TOOL_SEARCH 折叠成 tool 时的 name(web_search/tool_open/
@@ -278,11 +278,11 @@ def normalize_deepseek(raw_conv: dict, stats: Counter) -> dict:
     }
 
 
-# ---------------- GPT adapter(依 探针/GPT schema探测报告-20260708,schema 已锁) ----------------
+# ---------------- GPT adapter(依 2026-07-08 对真实 GPT 导出数据的探测,schema 已锁) ----------------
 
 def _gpt_utc(ts) -> str:
     """GPT 时间是 epoch 秒(float 带毫秒)→ UTC 'Z' 风格 ISO。
-    None/非数字返回 ''(探针实测 message.create_time 有 2 个 null,不得崩)。"""
+    None/非数字返回 ''(实测数据中 message.create_time 存在 null,不得崩)。"""
     if not isinstance(ts, (int, float)) or isinstance(ts, bool):
         return ""
     try:

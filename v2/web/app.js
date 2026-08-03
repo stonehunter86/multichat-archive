@@ -5,7 +5,7 @@
    纪律:一切 window.pywebview.api 调用只发生在 pywebviewready 之后。 */
 (function(){
 'use strict';
-var APP_VERSION = '1.1.0';   // 公开发行版(2026-07-28 联合实施轮);与 app.py 同名常量同值,probe_b3 断言一致
+var APP_VERSION = '1.2.0';   // 公开发行版(2026-07-28);与 app.py 同名常量同值,两侧须一致
 var APP_NAME = '多平台AI对话归档工具';
 var APP_NAME_EN = 'MultiChat Archive';
 var COPYRIGHT = '© 2026 Hanbai Han';   // 法定名(决策点 3,2026-07-28 落地;不译常量,零 i18n key):与 LICENSE/CITATION.cff/CIPO 全链同名(CIPO 表单体例 HAN, HANBAI 为同名异排)
@@ -104,14 +104,14 @@ function renderMd(src){
   return marked.parse(cleanGptDirectives(cleanGptMarks(String(src == null ? '' : src))));
 }
 
-function fmtDate(iso){   // 1.x-3 乙分支:屏幕日期转本地时区;年月分组/落盘目录仍 UTC(口径句在 about.desc)
+function fmtDate(iso){   // 屏幕日期转本地时区;年月分组/落盘目录仍 UTC(口径句在 about.desc)
   if (!iso) return '';
   var d = new Date(iso);
   if (isNaN(d.getTime())) return String(iso).slice(0, 10);   // 非法串回退旧口径
   var m = d.getMonth() + 1, dd = d.getDate();
   return d.getFullYear() + '-' + (m < 10 ? '0' + m : '' + m) + '-' + (dd < 10 ? '0' + dd : '' + dd);
 }
-function fmtMD(iso){ var s = fmtDate(iso); return s ? s.slice(5) : ''; }   // 侧栏树 MM-DD,与 fmtDate 同口径(probe_1x23 a5b)
+function fmtMD(iso){ var s = fmtDate(iso); return s ? s.slice(5) : ''; }   // 侧栏树 MM-DD,与 fmtDate 同口径
 function basename(p){ return String(p || '').split('/').pop(); }
 function status(msg, isErr){
   statusbar.hidden = !msg;
@@ -903,7 +903,7 @@ function doExport(opts){
 /* ---------- 启动 ---------- */
 window.addEventListener('hashchange', route);
 window.addEventListener('pywebviewready', function(){
-  // B3 甲案:vault 就位是一切数据 Api 的前置(链序即契约,probe_b3 断言)。
+  // vault 就位是一切数据 Api 的前置(链序即契约,违反即缺陷)。
   // 源码态/已有 config → 后端直返 ok,现行为零变;冻结态首跑 → 后端弹框:
   // 取消时后端已 destroy 关窗(本链静默终止);建区失败如实报 statusbar 后停,不摆空壳数据。
   window.pywebview.api.ensure_vault().then(function(v){

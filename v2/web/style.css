@@ -140,7 +140,7 @@ body{margin:0;background:var(--bg);color:var(--ink);
    宽度上限 calc(100vw - 108px):两侧恒留 54px,任何视口宽都不与左上悬浮钮相交。
    ★ 动态居中(B-1 收尾):并排态主区被 #side 挤右,视口居中会偏离内容列
    → 默认中心右移 132px(= #side 宽 264px 的一半,⚠️ 同源耦合:改侧栏宽必须
-   同步改这里,探针断言的是「条中心==#main 中心」这一性质故不受累);
+   同步改这里;回归检查断言的是「条中心==#main 中心」这一性质故不受累);
    收起态(.layout.collapsed,含 700px 窄窗自动收)主区=全视口,回视口居中。 */
 .statusbar{position:fixed;top:10px;left:calc(50% + 132px);transform:translateX(-50%);
   z-index:40;background:var(--bg);border:1px solid var(--line);border-radius:10px;
