@@ -5,7 +5,7 @@
    纪律:一切 window.pywebview.api 调用只发生在 pywebviewready 之后。 */
 (function(){
 'use strict';
-var APP_VERSION = '1.2.0';   // 公开发行版(2026-07-28);与 app.py 同名常量同值,两侧须一致
+var APP_VERSION = '1.3.0';   // 公开发行版(2026-07-28);与 app.py 同名常量同值,两侧须一致
 var APP_NAME = '多平台AI对话归档工具';
 var APP_NAME_EN = 'MultiChat Archive';
 var COPYRIGHT = '© 2026 Hanbai Han';   // 法定名(决策点 3,2026-07-28 落地;不译常量,零 i18n key):与 LICENSE/CITATION.cff/CIPO 全链同名(CIPO 表单体例 HAN, HANBAI 为同名异排)

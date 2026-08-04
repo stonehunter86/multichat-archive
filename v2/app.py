@@ -27,7 +27,7 @@ import core
 IS_FROZEN = bool(getattr(sys, "frozen", False))   # B3:PyInstaller 冻结态探测
 APP_DIR = (Path(sys.executable).resolve().parent if IS_FROZEN
            else Path(__file__).resolve().parent)   # 资源/配置锚(G1:APP_DIR 桶)
-APP_VERSION = "1.2.0"   # 公开发行版(2026-07-28:附件英文化 + 时区处理;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,两侧须一致
+APP_VERSION = "1.3.0"   # 公开发行版(2026-07-28:附件英文化 + 时区处理;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,两侧须一致
 
 # ---- 数据层锚(G1:vault_path 桶)。ROOT 家族由 _bind_vault 一次性绑定:
 # 源码态 = v2 上一级(现状,Z3 零变);冻结态 = config.json 的 vault_path;

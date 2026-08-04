@@ -35,13 +35,61 @@ And, just as importantly, what it does *not* do — see [Design principles](#des
 - Windows 10 or 11 with the WebView2 runtime (preinstalled on Windows 11)
 - Python 3.10 or newer, plus [`pywebview`](https://pywebview.flowrl.com/)
 
-The archive engine itself (`v2/core.py`, `v2/cli.py`) uses only the Python standard library. `pywebview` is required for the desktop window; the frontend has no framework and no build step.
+When run from source, the archive engine itself (`v2/core.py`, `v2/cli.py`) uses only the Python standard library. `pywebview` is required for the desktop window; the frontend has no framework and no build step. The prebuilt Windows binary additionally bundles the packaged runtime components listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+---
+
+## Downloads
+
+Prebuilt Windows packages are published on the [Releases page](https://github.com/stonehunter86/multichat-archive/releases).
+
+- Download `MultiChat-Archive-<version>-Win64.zip`, unpack it anywhere you can write to, and double-click `MultiChatArchive.exe`. No installer, no admin rights, nothing written outside the folder — delete the folder and the program is gone.
+- Windows x64 only.
+- Requires the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally already have (it ships and updates with Edge). If your system lacks it, install it from [Microsoft's official page](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+- The executable depends on the files next to it. Moving `MultiChatArchive.exe` out of its folder fails with `Failed to load Python DLL`. To launch it from the desktop, create a shortcut instead (right-click the exe → Send to → Desktop).
+
+---
+
+## Verifying downloads
+
+Each release zip is accompanied by a detached GPG signature (`.asc`) and a SHA-256 checksum file (`.DIGEST`).
+
+Import the signing key (also stored in this repository as [public.key](public.key)):
+
+```
+curl -O https://raw.githubusercontent.com/stonehunter86/multichat-archive/main/public.key
+gpg --import public.key
+```
+
+Verify the signature:
+
+```
+gpg --verify MultiChat-Archive-<version>-Win64.zip.asc MultiChat-Archive-<version>-Win64.zip
+```
+
+Check the SHA-256:
+
+```
+certutil -hashfile MultiChat-Archive-<version>-Win64.zip SHA256
+```
+
+Compare the output with the value in the `.DIGEST` file (or run `sha256sum -c` where available).
+
+The key fingerprint is `43E462028A1972B9ED63D878C5CD4711AA76DAEB`. The same key signs the commits and tags of this repository, so you can cross-check the fingerprint against any commit shown as **Verified** on GitHub.
+
+---
+
+## SmartScreen and antivirus
+
+Windows may show a SmartScreen warning the first time you run the app ("Windows protected your PC"). That is normal for a newly published executable with no download history. Click **More info** → **Run anyway**.
+
+Antivirus tools sometimes flag PyInstaller-packaged Python applications through generic heuristics; this is a well-known false-positive pattern rather than something specific to this project. If you want to check what you downloaded, verify the GPG signature and the SHA-256 checksum as described above — that confirms the file is exactly what was published here.
 
 ---
 
 ## Getting started
 
-There is no prebuilt installer. An unsigned Windows executable triggers SmartScreen and antivirus warnings, which is the wrong first impression for a tool that asks you to hand it your entire conversation history — so this release ships as source. A PyInstaller spec is included under `v2/` if you would rather build your own.
+There is no prebuilt installer. Unsigned executables are treated with suspicion — rightly so, for a tool that asks you to hand it your entire conversation history — which is why each release is published as a portable zip with a GPG detached signature and checksum you can verify yourself: see [Downloads](#downloads) and [Verifying downloads](#verifying-downloads). A PyInstaller spec is included under `v2/packaging/` if you would rather build your own.
 
 ```
 git clone https://github.com/stonehunter86/multichat-archive
@@ -123,7 +171,7 @@ Your `sources/` folder is never written to.
 
 **No network, ever.** No telemetry, no update checks, no CDN, no remote fonts, no open ports. The UI is loaded over `file://` with no local HTTP server. Icons are inline SVG rather than an icon library. See [SECURITY.md](SECURITY.md).
 
-**Minimal dependencies.** The engine is standard library only. The frontend has no framework and no build step. The one bundled third-party file is `marked.js`, vendored locally for Markdown rendering.
+**Minimal dependencies.** When run from source, the engine is standard library only, the frontend has no framework and no build step, and the one bundled third-party file is `marked.js`, vendored locally for Markdown rendering. The prebuilt Windows binary necessarily carries more — PyInstaller packs the Python runtime and `pywebview`'s dependencies into the release zip; the full inventory is in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 **Your data outlives this program.** The archive is plain JSON in a documented, provider-neutral format — the Munitas schema, specified in [SPEC.md](SPEC.md) — and exports to plain Markdown. If this program disappears tomorrow, your archive is still readable by anything, and the format is documented well enough to be reimplemented from scratch.
 
@@ -181,4 +229,4 @@ The Munitas specification is archived separately and is independently citable:
 
 ## Status
 
-Version 1.2.0. The feature set is closed; future releases are corrections and refinements.
+Version 1.3.0. The feature set is closed; future releases are corrections and refinements.

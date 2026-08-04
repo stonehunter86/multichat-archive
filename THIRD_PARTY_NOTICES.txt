@@ -78,7 +78,130 @@ BSD 3-Clause License:
   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
---------------------------------------------------------------------------
+==========================================================================
+Bundled with the Windows binary release
+==========================================================================
+
+The prebuilt Windows package (MultiChat-Archive-<version>-Win64.zip) is
+produced with PyInstaller and additionally contains the components below.
+They are not part of the source repository; they are pulled in at build
+time from the packages pinned for the release build.
+
+Component: CPython runtime and standard library
+Version:   3.13.12
+License:   Python Software Foundation License (PSF)
+Source:    https://www.python.org/
+Purpose:   Python interpreter (python313.dll, base_library.zip, stdlib
+           extension modules) that runs the application.
+
+Component: PyInstaller bootloader
+Version:   6.21.0
+License:   GPL 2.0 with the PyInstaller bootloader exception (the exception
+           expressly permits distributing applications built with
+           PyInstaller under the application's own license)
+Source:    https://pyinstaller.org/
+Purpose:   Executable stub compiled into MultiChatArchive.exe.
+
+Component: pywebview
+Version:   6.2.1
+License:   BSD 3-Clause (full text above)
+Source:    https://github.com/r0x0r/pywebview
+Purpose:   Desktop window / WebView2 bridge. Ships with its helper
+           libraries (WebBrowserInterop.x64.dll / x86.dll and the
+           Microsoft WebView2 SDK components listed in the Notes below).
+
+Component: pythonnet (Python.NET)
+Version:   3.1.0
+License:   MIT
+Source:    https://github.com/pythonnet/pythonnet
+Purpose:   .NET interop used by pywebview on Windows. Ships together
+           with a set of Microsoft .NET runtime libraries (System.*.dll,
+           netstandard.dll — see the Notes below).
+
+Component: clr_loader
+Version:   0.3.1
+License:   MIT
+Source:    https://github.com/pythonnet/clr-loader
+Purpose:   CLR loading layer used by pythonnet (ClrLoader.dll).
+
+Component: cffi
+Version:   2.1.1
+License:   MIT-0
+Source:    https://github.com/python-cffi/cffi
+Purpose:   C FFI layer used by clr_loader (_cffi_backend extension).
+           Ships with the libffi library (libffi-8.dll) as bundled by
+           the cffi project.
+
+Component: pycparser
+Version:   3.0
+License:   BSD 3-Clause
+Source:    https://github.com/eliben/pycparser
+Purpose:   C parser used by cffi (pure Python, packed inside the
+           executable's module archive).
+
+Component: bottle
+Version:   0.13.4
+License:   MIT
+Source:    https://bottlepy.org/
+Purpose:   Embedded HTTP-server module required by pywebview. MultiChat
+           Archive itself runs with http_server disabled and opens no
+           network ports; the module is present because pywebview
+           depends on it.
+
+Component: proxy_tools
+Version:   0.1.0
+License:   MIT
+Source:    https://github.com/jtushman/proxy_tools
+Purpose:   Proxy-object helper required by pywebview (pure Python).
+
+Component: typing_extensions
+Version:   4.16.0
+License:   PSF-2.0
+Source:    https://github.com/python/typing_extensions
+Purpose:   Typing backports required by pywebview (pure Python).
+
+Component: OpenSSL
+Version:   3.x (libcrypto-3.dll, libssl-3.dll as shipped with CPython)
+License:   Apache License 2.0
+Source:    https://www.openssl.org/
+Purpose:   TLS/crypto libraries required by the CPython standard library.
+
+Component: Microsoft Visual C++ runtime
+Files:     VCRUNTIME140.dll, VCRUNTIME140_1.dll
+License:   Microsoft Visual Studio redistributable terms (see Notes)
+Purpose:   C/C++ runtime required by CPython and native extensions.
+
+Component: Microsoft Edge WebView2 SDK components
+Files:     Microsoft.Web.WebView2.Core.dll,
+           Microsoft.Web.WebView2.WinForms.dll,
+           WebView2Loader.dll (x64 / x86 / arm64)
+License:   Microsoft license terms (see Notes)
+Purpose:   WebView2 loader/interop components shipped with pywebview.
+
+
+==========================================================================
+Notes
+==========================================================================
+
+Scope. This inventory covers the components distributed with the source
+repository and/or the prebuilt Windows binary release. Build-time-only
+tools used to produce the release (PyInstaller as a build tool and its
+build-time dependencies) are not part of the shipped package and are not
+listed, with the exception of the PyInstaller bootloader, which is
+embedded in the executable.
+
+Corresponding source. Binary releases are published on the GitHub
+Releases page of this repository alongside the source archives
+(zip / tar.gz) generated from the same tag; the release notes state the
+exact commit the binary was built from.
+
+Microsoft components. Redistribution terms for the Microsoft WebView2
+SDK components, the Microsoft Visual C++ runtime libraries, and the
+Microsoft .NET runtime libraries bundled with pythonnet are governed by
+Microsoft's own license terms; these have not been independently
+reviewed for this release. The same applies to the libffi library
+bundled by the cffi project (upstream: https://sourceware.org/libffi/).
+
 Not listed: the Microsoft Edge WebView2 Runtime is an operating-system
 component invoked at runtime; it is not part of, nor distributed with,
-this repository.
+this repository or the binary release.

@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in MultiChat Archive. This document applies to version 1.2.0.
+Thank you for your interest in MultiChat Archive. This document applies to version 1.3.0.
 
 It explains what kinds of contribution are welcome, what the project will not accept, and how changes are verified — including why no test suite ships with the release.
 
