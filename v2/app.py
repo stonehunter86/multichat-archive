@@ -15,7 +15,6 @@ core.py / cli.py 逻辑一行不改,本文件只做:建窗 + Api 桥(调 core + 
 import ctypes
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -596,13 +595,14 @@ def create_window():
     return win
 
 
-# ---- 1.3.1 段一 · 启动失败处置 ----------------------------------------------
-# 面①:启动自愈 + 失败兜底(四道防线之③④;②=exe.config 随包,①=README 前置)。
+# ---- 1.3.1 · 启动失败处置 ---------------------------------------------------
+# 面①:失败兜底(防线③=清理+指引,④=弹窗+日志;②=exe.config 随包,①=README 前置)。
+#   自重启已移除(Q-3R 裁定③):冻结产物 Popen 的子进程会换 CLR 后端(T-2 实测,
+#   坏掉的自愈比没有更糟),故清标记后只指引用户手动重开。
 # 面②:WebView2 缺席态检测与提示(防线⑤,D-5;只提示、绝不阻断)。
 # 弹窗一律 ctypes+user32(产物无 _tkinter.pyd,tkinter 不可用);文案双语并列——
 # 此时 i18n 未加载、语言偏好未读取,什么都不能依赖。
 
-RETRY_ENV = "MCA_MOTW_RETRY"   # 防重入闸:置位后再失败不再自愈/重启,否则无限重启循环
 WEBVIEW2_URL = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"  # 与 README 同源(F-9)
 _WEBVIEW2_KEYS = (
     (winreg.HKEY_LOCAL_MACHINE,
@@ -611,9 +611,10 @@ _WEBVIEW2_KEYS = (
      r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
 )
 
-# 弹窗文案二分支(S-① 补充裁定改动 1):归因句在弹窗出现那一刻必须仍成立——
-# 支甲=标记在场且清不动(strip 失败态),解锁指引成立;支乙=已清过/本就无标记/
-# 源码态,归因句已被程序自己刚测出的删除数证伪,改为指路 issue。末两行两支通用。
+# 弹窗文案三支(Q-3R §2-4):归因句在弹窗出现那一刻必须仍成立,判定优先序 =
+# 甲(failed>0:有标记清不动,解锁指引成立)→ 丙(removed>0 且 failed=0:已清净,
+# 请手动重开)→ 乙(双零:与标记无关,指路 issue)。四格穷举无歧义,(>0,>0) 落甲
+# ——未清掉的那部分标记使解锁指引仍为真。末两行三支通用。
 _FAIL_TEXT_MARK = (
     "MultiChat Archive could not start\n"
     "The app failed to load a required runtime component.\n\n"
@@ -641,6 +642,22 @@ _FAIL_TEXT_OTHER = (
     "程序未能加载所需的运行时组件。\n\n"
     "程序已检查并处理过自身文件夹的\"来自网络\"标记,那不是本次的原因,问题可能在别处。\n"
     "请到 GitHub 提交 issue,并附上下方的错误详情或日志文件。\n\n"
+    "Details / 错误详情: {details}\n"
+    "Full log / 完整日志: {log}"
+)
+_FAIL_TEXT_CLEARED = (
+    "MultiChat Archive could not start\n"
+    "The app failed to load a required runtime component.\n\n"
+    "Windows had marked the downloaded files as \"from the internet\";\n"
+    "the app has now removed that mark from the files in its folder.\n"
+    "Please close this message and start the app again.\n"
+    "If it still fails after reopening, please open an issue on GitHub\n"
+    "and attach the details below or the log file.\n\n"
+    "MultiChat Archive 无法启动\n"
+    "程序未能加载所需的运行时组件。\n\n"
+    "Windows 曾把下载的文件标记为\"来自网络\";程序现已清除自身文件夹内文件上的该标记。\n"
+    "请关闭本提示后,重新打开程序。\n"
+    "若重新打开后仍然失败,请到 GitHub 提交 issue,并附上下方的错误详情或日志文件。\n\n"
     "Details / 错误详情: {details}\n"
     "Full log / 完整日志: {log}"
 )
@@ -687,10 +704,16 @@ def _strip_motw(root):
     只在捕获启动异常后被调,正常路径不动用户文件(HS-14);作用面=全目录——托管件
     散布 pythonnet\\ 与 webview\\lib 等多处,按目录收窄不可靠(E-2 实测);逐件独立
     容错、单件失败不中断,已加载件的流亦可删(E-3 占用态实测)。
-    返回 (removed, failed):removed=实际删除数;failed=流在场却删不掉(只读目录等)。
-    二者必须分计——「无标记」与「有标记但清不动」决定弹窗文案走哪一支(S-① 补充裁定改动 1)。"""
+    返回 (removed, failed, dir_errors):removed=实际删除数;failed=清不掉的
+    (文件级流删除失败 + 目录级列举失败,合并计——判定只认"有没有清不掉的",
+    不分层级,Q-3R §3-3);dir_errors=其中目录级条数,供日志。
+    ★ os.walk 必须带 onerror——默认 None 会把无权限子树静默跳过,其内标记
+    既清不到也数不到,failed 便是假的(T-3 实测:removed=55 failed=0 而 99 件仍在)。"""
     removed = failed = 0
-    for dirpath, _dirs, names in os.walk(root):
+    walk_errors = []
+    def _on_walk_error(err):
+        walk_errors.append(getattr(err, "filename", None) or "?")
+    for dirpath, _dirs, names in os.walk(root, onerror=_on_walk_error):
         for name in names:
             try:
                 os.remove(os.path.join(dirpath, name) + ":Zone.Identifier")
@@ -699,70 +722,40 @@ def _strip_motw(root):
                 pass              # 无该流:此件本就无标记
             except OSError:
                 failed += 1       # 流在场但删除失败:标记仍在
-    return removed, failed
-
-
-def _recheck_motw(root):
-    """乙案 recheck(1.3.1 段二 Q-0):仅在 retry 分支、弹窗之前调用。**纯观测,
-    不做任何删除**——再删即构成第二次自愈,需另一套防重入闸(HS-14 同源)。
-    归因句在弹窗显示那一刻必须仍成立,故以此刻直证代替起草时推断:
-    流仍在→'marks-present'(支甲);已无→'marks-gone'(支乙);观测本身失败→
-    'recheck-failed'(支乙——不用失效判据下结论,漏报只回到现状)。"""
-    try:
-        marks = 0
-        for dirpath, _dirs, names in os.walk(root):
-            for name in names:
-                try:
-                    with open(os.path.join(dirpath, name) + ":Zone.Identifier", "rb"):
-                        marks += 1
-                except OSError:
-                    pass
-        return "marks-present" if marks > 0 else "marks-gone"
-    except Exception:
-        return "recheck-failed"
+    failed += len(walk_errors)    # 目录级失败并入 failed:那棵子树内的标记状态未知且未清
+    return removed, failed, len(walk_errors)
 
 
 def _handle_start_failure(exc):
-    """启动失败处置(D-1 宽捕获):自愈③ → 兜底④。防重入闸只在再次捕获到启动
-    异常时生效——变量已置位则不 strip、不重启、直接弹窗;置位而启动成功则正常
-    运行,不弹任何东西。清除数为 0 说明故障与 MOTW 无关,重启必然无效,跳过
-    自重启直接弹窗——只在真的有标记时才动用户文件。全程不得再抛异常。
-    分支:retry / source / restarting / restart-failed / strip-failed / no-mark;
-    支甲(标记在场未清)= strip-failed,或 retry 且 recheck 直证流仍在(乙案);
-    余走支乙。日志记分支、两计数与 recheck 结果。"""
-    retry = os.environ.get(RETRY_ENV) == "1"
-    branch = "retry" if retry else ("source" if not IS_FROZEN else None)
-    removed = failed = 0
-    if branch is None:
-        try:
-            removed, failed = _strip_motw(APP_DIR)
-        except Exception:
-            removed = failed = 0
-        if removed > 0:
-            try:
-                env = dict(os.environ)
-                env[RETRY_ENV] = "1"
-                subprocess.Popen([sys.executable], env=env, cwd=str(APP_DIR))
-                branch = "restarting"
-            except OSError:
-                branch = "restart-failed"   # 标记已清但交棒失败:归因句不再成立,走支乙
-        elif failed > 0:
-            branch = "strip-failed"         # 支甲:标记在场且清不动(只读目录等)
-        else:
-            branch = "no-mark"              # 全目录零标记:与 MOTW 无关,走支乙
-    recheck = "n/a"
-    if branch == "retry":
-        recheck = _recheck_motw(APP_DIR)    # 乙案:仅此分支观测,其余分支不执行
-    entry = "[%s] MultiChat Archive %s startup failure branch=%s removed=%d failed=%d retry_env=%r recheck=%s\n%s\n" % (
-        datetime.now().isoformat(), APP_VERSION, branch, removed, failed,
-        os.environ.get(RETRY_ENV, ""), recheck, "".join(traceback.format_exception(exc)))
+    """启动失败处置(D-1 宽捕获):防线③=清理+指引(Q-3R 裁定③)。自重启已移除
+    ——冻结产物 Popen 的子进程会换 CLR 后端而换一个更看不懂的错(T-2 实测),
+    坏掉的自愈比没有更糟;清净标记后只给一句真话 + 一个可执行动作(手动重开)。
+    文案三支按 (removed, failed) 判定,优先序:甲 failed>0 → 丙 removed>0 →
+    乙 双零;(>0,>0) 落甲——未清掉的那部分使解锁指引仍为真。
+    全程不得再抛异常;strip 与日志各自自护。"""
+    removed = failed = direrrs = 0
+    try:
+        removed, failed, direrrs = _strip_motw(APP_DIR)
+    except Exception:
+        removed = failed = direrrs = 0
+    if failed > 0:
+        branch = "strip-failed"   # 支甲:有标记清不掉(只读子树等,含目录级失败)
+    elif removed > 0:
+        branch = "cleared"        # 支丙:标记已清净,指引手动重开
+    else:
+        branch = "no-mark"        # 支乙:全目录零标记,与 MOTW 无关
+    entry = "[%s] MultiChat Archive %s startup failure branch=%s removed=%d failed=%d direrrs=%d\n%s\n" % (
+        datetime.now().isoformat(), APP_VERSION, branch, removed, failed, direrrs,
+        "".join(traceback.format_exception(exc)))
     log_path = _write_startup_log(entry)
-    if branch == "restarting":
-        sys.exit(0)   # 自重启一次:交棒新进程,本进程静退
     msg = str(exc).splitlines()[0] if str(exc) else ""
     log_note = str(log_path) if log_path else "(could not write log / 未能写入日志)"
-    use_mark = branch == "strip-failed" or recheck == "marks-present"
-    text = _FAIL_TEXT_MARK if use_mark else _FAIL_TEXT_OTHER
+    if branch == "strip-failed":
+        text = _FAIL_TEXT_MARK
+    elif branch == "cleared":
+        text = _FAIL_TEXT_CLEARED
+    else:
+        text = _FAIL_TEXT_OTHER
     _msgbox(text.format(
         details="%s: %s" % (type(exc).__name__, msg), log=log_note), 0x00010010)
     sys.exit(1)
@@ -800,13 +793,7 @@ def _warn_if_webview2_missing():
     try:
         state = _webview2_state()
         if state == "missing":
-            if os.environ.get(RETRY_ENV) == "1":
-                # retry 态不弹(S-① 补充裁定改动 2):MOTW 与 WebView2 双缺的用户
-                # 会在重启前后连看两遍同一个框,仅记日志
-                _write_startup_log("[%s] webview2 missing; prompt suppressed on retry\n"
-                                   % datetime.now().isoformat())
-            else:
-                _msgbox(_WEBVIEW2_TEXT, 0x00010040)
+            _msgbox(_WEBVIEW2_TEXT, 0x00010040)
         elif state == "unknown":
             _write_startup_log("[%s] webview2 check inconclusive; continuing\n"
                                % datetime.now().isoformat())

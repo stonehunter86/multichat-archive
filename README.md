@@ -43,7 +43,7 @@ When run from source, the archive engine itself (`v2/core.py`, `v2/cli.py`) uses
 
 Prebuilt Windows packages are published on the [Releases page](https://github.com/stonehunter86/multichat-archive/releases).
 
-**Before unpacking**: right-click the downloaded `.zip` → **Properties** → if an **Unblock** checkbox is shown, tick it → OK. Windows marks files downloaded from the internet; on some Windows versions that mark is copied to the extracted files and can prevent the app from starting. If the app does fail to start because of that mark, it removes the mark from the files in its own folder and restarts itself once — only after a failed start, and only when the mark is actually present.
+**Before unpacking**: right-click the downloaded `.zip` → **Properties** → if an **Unblock** checkbox is shown, tick it → OK. Windows marks files downloaded from the internet; on some Windows versions that mark is copied to the extracted files and can prevent the app from starting. If the app does fail to start because of that mark, it removes the mark from the files in its own folder and asks you to start it again — only after a failed start, and only when the mark is actually present.
 
 - Download `MultiChat-Archive-<version>-Win64.zip`, unpack it anywhere you can write to, and double-click `MultiChatArchive.exe`. No installer, no admin rights, nothing written outside the folder — delete the folder and the program is gone.
 - Windows x64 only.
