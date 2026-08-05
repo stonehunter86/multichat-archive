@@ -1,5 +1,7 @@
 On first launch, MultiChat Archive asks you to pick a folder to use as your archive. Create a new empty folder for it.
 
+If the app does not start (an error about a runtime component): go back to the downloaded .zip -> right-click -> Properties -> if an "Unblock" checkbox is shown, tick it -> OK -> unpack again. The app also tries to fix this itself and restart once; use these steps if that did not help.
+
 Double-click MultiChatArchive.exe to start.
 
 Keep the exe inside this folder — it depends on the files next to it (moving it out fails with "Failed to load Python DLL"). For a desktop shortcut: right-click the exe -> Send to -> Desktop (create shortcut).

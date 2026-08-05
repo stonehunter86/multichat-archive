@@ -43,6 +43,8 @@ When run from source, the archive engine itself (`v2/core.py`, `v2/cli.py`) uses
 
 Prebuilt Windows packages are published on the [Releases page](https://github.com/stonehunter86/multichat-archive/releases).
 
+**Before unpacking**: right-click the downloaded `.zip` → **Properties** → if an **Unblock** checkbox is shown, tick it → OK. Windows marks files downloaded from the internet; on some Windows versions that mark is copied to the extracted files and can prevent the app from starting. If the app does fail to start because of that mark, it removes the mark from the files in its own folder and restarts itself once — only after a failed start, and only when the mark is actually present.
+
 - Download `MultiChat-Archive-<version>-Win64.zip`, unpack it anywhere you can write to, and double-click `MultiChatArchive.exe`. No installer, no admin rights, nothing written outside the folder — delete the folder and the program is gone.
 - Windows x64 only.
 - Requires the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally already have (it ships and updates with Edge). If your system lacks it, install it from [Microsoft's official page](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
@@ -229,4 +231,4 @@ The Munitas specification is archived separately and is independently citable:
 
 ## Status
 
-Version 1.3.0. The feature set is closed; future releases are corrections and refinements.
+Version 1.3.1. The feature set is closed; future releases are corrections and refinements.

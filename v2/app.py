@@ -12,10 +12,15 @@ core.py / cli.py 逻辑一行不改,本文件只做:建窗 + Api 桥(调 core + 
 数据层锚 ROOT(源码 = 项目根即 v2 上一级,冻结 = config.json 的 vault_path)。
 离线:不起 http server,js_api 桥 + 本地文件;marked 本地引入。
 """
+import ctypes
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import threading
+import traceback
+import winreg
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +32,7 @@ import core
 IS_FROZEN = bool(getattr(sys, "frozen", False))   # B3:PyInstaller 冻结态探测
 APP_DIR = (Path(sys.executable).resolve().parent if IS_FROZEN
            else Path(__file__).resolve().parent)   # 资源/配置锚(G1:APP_DIR 桶)
-APP_VERSION = "1.3.0"   # 公开发行版(2026-07-28:附件英文化 + 时区处理;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,两侧须一致
+APP_VERSION = "1.3.1"   # 公开发行版(2026-07-28:附件英文化 + 时区处理;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,两侧须一致
 
 # ---- 数据层锚(G1:vault_path 桶)。ROOT 家族由 _bind_vault 一次性绑定:
 # 源码态 = v2 上一级(现状,Z3 零变);冻结态 = config.json 的 vault_path;
@@ -591,10 +596,232 @@ def create_window():
     return win
 
 
+# ---- 1.3.1 段一 · 启动失败处置 ----------------------------------------------
+# 面①:启动自愈 + 失败兜底(四道防线之③④;②=exe.config 随包,①=README 前置)。
+# 面②:WebView2 缺席态检测与提示(防线⑤,D-5;只提示、绝不阻断)。
+# 弹窗一律 ctypes+user32(产物无 _tkinter.pyd,tkinter 不可用);文案双语并列——
+# 此时 i18n 未加载、语言偏好未读取,什么都不能依赖。
+
+RETRY_ENV = "MCA_MOTW_RETRY"   # 防重入闸:置位后再失败不再自愈/重启,否则无限重启循环
+WEBVIEW2_URL = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"  # 与 README 同源(F-9)
+_WEBVIEW2_KEYS = (
+    (winreg.HKEY_LOCAL_MACHINE,
+     r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+    (winreg.HKEY_CURRENT_USER,
+     r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+)
+
+# 弹窗文案二分支(S-① 补充裁定改动 1):归因句在弹窗出现那一刻必须仍成立——
+# 支甲=标记在场且清不动(strip 失败态),解锁指引成立;支乙=已清过/本就无标记/
+# 源码态,归因句已被程序自己刚测出的删除数证伪,改为指路 issue。末两行两支通用。
+_FAIL_TEXT_MARK = (
+    "MultiChat Archive could not start\n"
+    "The app failed to load a required runtime component.\n\n"
+    "Most likely cause: Windows marked the downloaded files as \"from the internet\".\n"
+    "How to fix: right-click the downloaded .zip -> Properties -> if an \"Unblock\"\n"
+    "checkbox is shown, tick it -> OK -> unpack again.\n"
+    "If you already unblocked it and it still fails, please open an issue on GitHub\n"
+    "and attach the details below or the log file.\n\n"
+    "MultiChat Archive 无法启动\n"
+    "程序未能加载所需的运行时组件。\n\n"
+    "最常见的原因:Windows 把下载的文件标记为\"来自网络\"。\n"
+    "解决方法:右键下载的 .zip → 属性 → 若出现\"解除锁定\"复选框则勾选 → 确定 → 重新解压。\n"
+    "若已解除锁定仍然失败,请到 GitHub 提交 issue,并附上下方的错误详情或日志文件。\n\n"
+    "Details / 错误详情: {details}\n"
+    "Full log / 完整日志: {log}"
+)
+_FAIL_TEXT_OTHER = (
+    "MultiChat Archive could not start\n"
+    "The app failed to load a required runtime component.\n\n"
+    "The app checked its own folder for the \"downloaded from the internet\" mark\n"
+    "and already handled it — that was not the cause, so the problem is probably\n"
+    "something else.\n"
+    "Please open an issue on GitHub and attach the details below or the log file.\n\n"
+    "MultiChat Archive 无法启动\n"
+    "程序未能加载所需的运行时组件。\n\n"
+    "程序已检查并处理过自身文件夹的\"来自网络\"标记,那不是本次的原因,问题可能在别处。\n"
+    "请到 GitHub 提交 issue,并附上下方的错误详情或日志文件。\n\n"
+    "Details / 错误详情: {details}\n"
+    "Full log / 完整日志: {log}"
+)
+
+_WEBVIEW2_TEXT = (
+    "WebView2 Runtime may be missing\n"
+    "MultiChat Archive uses Microsoft Edge WebView2 to render its interface.\n"
+    "It was not detected on this system.\n"
+    "If the window appears blank, install the WebView2 Runtime from:\n"
+    "{url}\n"
+    "The app will continue starting.\n\n"
+    "可能缺少 WebView2 运行时\n"
+    "MultiChat Archive 使用微软 Edge WebView2 显示界面,本机未检测到它。\n"
+    "若窗口显示为空白,请从以下地址安装 WebView2 运行时:\n"
+    "{url}\n"
+    "程序将继续启动。"
+).format(url=WEBVIEW2_URL)
+
+
+def _msgbox(text, utype):
+    """兜底弹窗。自身容错——异常处理器内绝不再抛(§六 要点 5)。
+    utype:0x00010010=OK|ICONERROR|SETFOREGROUND,0x00010040=OK|ICONINFORMATION|SETFOREGROUND。"""
+    try:
+        ctypes.windll.user32.MessageBoxW(None, text, APP_NAME_EN, utype)
+    except Exception:
+        pass
+
+
+def _write_startup_log(text):
+    """启动日志:先 exe 同级(与 settings.json 同址),失败降级 %TEMP%,再失败返回 None。"""
+    for base in (APP_DIR, Path(tempfile.gettempdir())):
+        try:
+            path = Path(base) / "startup-error.log"
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text)
+            return path
+        except OSError:
+            continue
+    return None
+
+
+def _strip_motw(root):
+    """清 root 树内全部文件的 Zone.Identifier 流(MOTW,阻断 .NET 加载托管程序集)。
+    只在捕获启动异常后被调,正常路径不动用户文件(HS-14);作用面=全目录——托管件
+    散布 pythonnet\\ 与 webview\\lib 等多处,按目录收窄不可靠(E-2 实测);逐件独立
+    容错、单件失败不中断,已加载件的流亦可删(E-3 占用态实测)。
+    返回 (removed, failed):removed=实际删除数;failed=流在场却删不掉(只读目录等)。
+    二者必须分计——「无标记」与「有标记但清不动」决定弹窗文案走哪一支(S-① 补充裁定改动 1)。"""
+    removed = failed = 0
+    for dirpath, _dirs, names in os.walk(root):
+        for name in names:
+            try:
+                os.remove(os.path.join(dirpath, name) + ":Zone.Identifier")
+                removed += 1
+            except FileNotFoundError:
+                pass              # 无该流:此件本就无标记
+            except OSError:
+                failed += 1       # 流在场但删除失败:标记仍在
+    return removed, failed
+
+
+def _recheck_motw(root):
+    """乙案 recheck(1.3.1 段二 Q-0):仅在 retry 分支、弹窗之前调用。**纯观测,
+    不做任何删除**——再删即构成第二次自愈,需另一套防重入闸(HS-14 同源)。
+    归因句在弹窗显示那一刻必须仍成立,故以此刻直证代替起草时推断:
+    流仍在→'marks-present'(支甲);已无→'marks-gone'(支乙);观测本身失败→
+    'recheck-failed'(支乙——不用失效判据下结论,漏报只回到现状)。"""
+    try:
+        marks = 0
+        for dirpath, _dirs, names in os.walk(root):
+            for name in names:
+                try:
+                    with open(os.path.join(dirpath, name) + ":Zone.Identifier", "rb"):
+                        marks += 1
+                except OSError:
+                    pass
+        return "marks-present" if marks > 0 else "marks-gone"
+    except Exception:
+        return "recheck-failed"
+
+
+def _handle_start_failure(exc):
+    """启动失败处置(D-1 宽捕获):自愈③ → 兜底④。防重入闸只在再次捕获到启动
+    异常时生效——变量已置位则不 strip、不重启、直接弹窗;置位而启动成功则正常
+    运行,不弹任何东西。清除数为 0 说明故障与 MOTW 无关,重启必然无效,跳过
+    自重启直接弹窗——只在真的有标记时才动用户文件。全程不得再抛异常。
+    分支:retry / source / restarting / restart-failed / strip-failed / no-mark;
+    支甲(标记在场未清)= strip-failed,或 retry 且 recheck 直证流仍在(乙案);
+    余走支乙。日志记分支、两计数与 recheck 结果。"""
+    retry = os.environ.get(RETRY_ENV) == "1"
+    branch = "retry" if retry else ("source" if not IS_FROZEN else None)
+    removed = failed = 0
+    if branch is None:
+        try:
+            removed, failed = _strip_motw(APP_DIR)
+        except Exception:
+            removed = failed = 0
+        if removed > 0:
+            try:
+                env = dict(os.environ)
+                env[RETRY_ENV] = "1"
+                subprocess.Popen([sys.executable], env=env, cwd=str(APP_DIR))
+                branch = "restarting"
+            except OSError:
+                branch = "restart-failed"   # 标记已清但交棒失败:归因句不再成立,走支乙
+        elif failed > 0:
+            branch = "strip-failed"         # 支甲:标记在场且清不动(只读目录等)
+        else:
+            branch = "no-mark"              # 全目录零标记:与 MOTW 无关,走支乙
+    recheck = "n/a"
+    if branch == "retry":
+        recheck = _recheck_motw(APP_DIR)    # 乙案:仅此分支观测,其余分支不执行
+    entry = "[%s] MultiChat Archive %s startup failure branch=%s removed=%d failed=%d retry_env=%r recheck=%s\n%s\n" % (
+        datetime.now().isoformat(), APP_VERSION, branch, removed, failed,
+        os.environ.get(RETRY_ENV, ""), recheck, "".join(traceback.format_exception(exc)))
+    log_path = _write_startup_log(entry)
+    if branch == "restarting":
+        sys.exit(0)   # 自重启一次:交棒新进程,本进程静退
+    msg = str(exc).splitlines()[0] if str(exc) else ""
+    log_note = str(log_path) if log_path else "(could not write log / 未能写入日志)"
+    use_mark = branch == "strip-failed" or recheck == "marks-present"
+    text = _FAIL_TEXT_MARK if use_mark else _FAIL_TEXT_OTHER
+    _msgbox(text.format(
+        details="%s: %s" % (type(exc).__name__, msg), log=log_note), 0x00010010)
+    sys.exit(1)
+
+
+def _webview2_state():
+    """三态判读(§6-B 约束二 + 开工前补充裁定①):present=pv 非空且非 0.0.0.0;
+    missing=键/值不存在或为空;unknown=读取机制本身失效,或 pv=0.0.0.0(卸载残留
+    形态)——坏判据不下结论;漏报只回到现状,误报是新增伤害,故 unknown 不弹。"""
+    absent = unknown = False
+    for root, sub in _WEBVIEW2_KEYS:
+        try:
+            with winreg.OpenKey(root, sub) as key:
+                pv = winreg.QueryValueEx(key, "pv")[0]
+        except FileNotFoundError:
+            absent = True
+            continue
+        except Exception:
+            unknown = True
+            continue
+        if not isinstance(pv, str) or pv == "":
+            absent = True
+        elif pv == "0.0.0.0":
+            unknown = True
+        else:
+            return "present"
+    if unknown:
+        return "unknown"
+    return "missing" if absent else "unknown"
+
+
+def _warn_if_webview2_missing():
+    """面②(防线⑤):只提示、绝不阻断(HS-16)——任何分支都正常返回并继续
+    webview.start();检测全程自护(约束三),unknown 不弹、仅记日志。"""
+    try:
+        state = _webview2_state()
+        if state == "missing":
+            if os.environ.get(RETRY_ENV) == "1":
+                # retry 态不弹(S-① 补充裁定改动 2):MOTW 与 WebView2 双缺的用户
+                # 会在重启前后连看两遍同一个框,仅记日志
+                _write_startup_log("[%s] webview2 missing; prompt suppressed on retry\n"
+                                   % datetime.now().isoformat())
+            else:
+                _msgbox(_WEBVIEW2_TEXT, 0x00010040)
+        elif state == "unknown":
+            _write_startup_log("[%s] webview2 check inconclusive; continuing\n"
+                               % datetime.now().isoformat())
+    except Exception:
+        pass
+
+
 def main():
-    create_window()
-    # http_server=False:显式零端口(任务书 §八.5),file:// 下 ../vendor 相对引用可达
-    webview.start(debug=False, http_server=False)  # B3 收口:交付形态,尺寸 HUD 除役(挂账 #4)
+    _warn_if_webview2_missing()   # 面②:检测 + 提示,绝不阻断
+    try:                          # 面①:包住建窗与 start(故障实测崩在 start,§一 堆栈)
+        create_window()
+        # http_server=False:显式零端口(任务书 §八.5),file:// 下 ../vendor 相对引用可达
+        webview.start(debug=False, http_server=False)  # B3 收口:交付形态,尺寸 HUD 除役(挂账 #4)
+    except Exception as exc:      # D-1 宽:其他启动失败形态同样需要人类可读提示
+        _handle_start_failure(exc)
 
 
 if __name__ == "__main__":
