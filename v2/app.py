@@ -5,12 +5,13 @@
 Claude 备份工具 · B1 app 壳(pywebview)
 ========================================
 双击开窗 → 浏览/搜索对话 → 两个按钮(扫描合并/导出 md)。
-core.py / cli.py 逻辑一行不改,本文件只做:建窗 + Api 桥(调 core + 组返回值)。
+本文件负责建窗、Api 桥和写盘编排；纯逻辑在 core、下载和导出模块。
 
 启动:v2\run.bat(项目 .venv 的 pythonw,无黑框);打包后双击 exe。
-路径两锚(B3,G1 归桶):资源/配置锚 APP_DIR(源码 = 本文件目录,冻结 = exe 目录);
-数据层锚 ROOT(源码 = 项目根即 v2 上一级,冻结 = config.json 的 vault_path)。
-离线:不起 http server,js_api 桥 + 本地文件;marked 本地引入。
+资源锚 APP_DIR(源码 = 本文件目录,冻结 = exe 目录);
+用户登记/外观设置在 LOCALAPPDATA/MultiChatArchive，数据层 ROOT 绑定已校验的外部库。
+本地界面:不起 http server,js_api 桥 + 本地文件;marked 本地引入。
+可选联网:用户明确启动 Claude 备份串行下载后,由独立模块处理。
 """
 import ctypes
 import json
@@ -27,16 +28,17 @@ from pathlib import Path
 import webview
 
 import core
+import backup_download
+import vault_registry
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))   # B3:PyInstaller 冻结态探测
 APP_DIR = (Path(sys.executable).resolve().parent if IS_FROZEN
            else Path(__file__).resolve().parent)   # 资源/配置锚(G1:APP_DIR 桶)
-APP_VERSION = "1.3.1"   # 公开发行版(2026-07-28:附件英文化 + 时区处理;1.0.0 为存证基线专用名不复用);与 web/app.js 同名常量同值,两侧须一致
+APP_VERSION = "1.7.1"   # Matched by the frontend and Windows release resources.
+APP_BUILD_ID = "20261127-171"
 
-# ---- 数据层锚(G1:vault_path 桶)。ROOT 家族由 _bind_vault 一次性绑定:
-# 源码态 = v2 上一级(现状,Z3 零变);冻结态 = config.json 的 vault_path;
-# 冻结态无有效 config 时保持 None,由前端启动链第一环 ensure_vault 弹框补齐——
-# 绑定前任何数据 Api 都不该被调(链序前端保证;违反此序属缺陷,不得沉默失败)。----
+# Data paths remain unbound until a validated vault and its external lease exist.
+# Synthetic/native checks can explicitly bind their isolated fixture.
 ROOT = None
 LIBRARY = None
 MD_DIR = None
@@ -57,7 +59,7 @@ def _bind_vault(root):
     ROOT = Path(root)
     LIBRARY = ROOT / "library"
     MD_DIR = LIBRARY / "md"
-    ATTACH_DIR = MD_DIR / "attachments"
+    ATTACH_DIR = LIBRARY / "attachments"
     DATA_JSON = LIBRARY / "data.json"
     CHANGELOG = ROOT / "CHANGELOG.md"
     _src_en = ROOT / "sources"
@@ -65,42 +67,22 @@ def _bind_vault(root):
     SRC_ROOT = _src_en if _src_en.is_dir() else (_src_zh if _src_zh.is_dir() else _src_en)
 
 
-CONFIG_JSON = APP_DIR / "config.json"   # vault 定位,唯一键 vault_path(拍板:exe 旁,便携式)
-
-
-def _config_vault():
-    """读 config.json 的 vault_path。缺失/损坏/目录已不存在一律返 None——
-    「无效 config ≈ 无 config」:重走 vault 选择器,自愈不硬死(vault 被移走的病同型)。"""
-    try:
-        if CONFIG_JSON.is_file():
-            p = Path(json.loads(CONFIG_JSON.read_text(encoding="utf-8"))["vault_path"])
-            if p.is_dir():
-                return p
-    except Exception:
-        pass
-    return None
-
-
-if IS_FROZEN:
-    _cfg_vault = _config_vault()
-    if _cfg_vault is not None:
-        _bind_vault(_cfg_vault)
-else:
-    _bind_vault(Path(__file__).resolve().parent.parent)   # 源码态 = 现状(Z3)
+CONFIG_JSON = APP_DIR / "config.json"  # Legacy adoption only, never rewritten.
 
 WEB_INDEX = APP_DIR / "web" / "index.html"
 
 # 附件阅读分档(read_attachment):扩展名 → 阅读方式
 MD_EXT = {".md", ".markdown"}
 TEXT_EXT = {".txt", ".log", ".json", ".py", ".js", ".ts", ".css", ".html", ".htm",
-            ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".bat", ".ps1", ".sh"}
+            ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".tsv", ".bat", ".ps1", ".sh"}
 # .html/.xml 归 text:只显示源码,绝不渲染;.svg 归 image:<img> 上下文脚本不执行
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 TEXT_MAX_BYTES = 2 * 1024 * 1024   # 文本超 2MB 降级 binary,交外部程序
 
-# 界面设置(UI 重构轮):存 v2/settings.json,白名单键,与数据层完全无关
+# 界面设置为用户级配置；程序旁旧设置只在新配置缺失时采用一次。
 # V0.3 收尾轮:theme 值集改六浅色方案(旧 light/dark 经白名单校验自动回默认 warm)
-SETTINGS_JSON = APP_DIR / "settings.json"   # B3:改锚 APP_DIR,源码态与旧路径逐字节同(G5)
+LEGACY_SETTINGS_JSON = APP_DIR / "settings.json"
+SETTINGS_JSON = vault_registry.config_home() / "settings.json"
 SETTINGS_KEYS = {"theme": {"warm", "coolgray", "celadon", "almond", "mistblue", "mauve"},
                  "fontsize": {"small", "medium", "large"},
                  "lang": {"zh", "en"}}   # i18n 2b:白名单值 zh/en,与 BCP 47(zh-CN)不同域,不直写 <html lang>
@@ -117,8 +99,12 @@ def load_settings():
     模块级单一来源:Api.get_settings 与 create_window 启动时序(开窗前定初始标题)共用。"""
     s = dict(DEFAULT_SETTINGS)
     try:
-        if SETTINGS_JSON.is_file():
-            raw = json.loads(SETTINGS_JSON.read_text(encoding="utf-8"))
+        path = SETTINGS_JSON
+        legacy = globals().get('LEGACY_SETTINGS_JSON')
+        if not path.exists() and legacy is not None:
+            path = legacy  # Initial window language, before one-time adoption; read only.
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
             for k, allowed in SETTINGS_KEYS.items():
                 if raw.get(k) in allowed:
                     s[k] = raw[k]
@@ -127,140 +113,914 @@ def load_settings():
     return s
 
 
-def rotate_bak():
-    """滚动备份 data.json(保留最近 3 份)。只做文件滚动,不碰 core 合并逻辑;
-    必须在 save_library 写盘之前调用(先备份旧库再覆盖)。"""
-    if not DATA_JSON.is_file():
-        return
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    (LIBRARY / f"data.json.{stamp}.bak").write_bytes(DATA_JSON.read_bytes())
-    for old in sorted(LIBRARY.glob("data.json.*.bak"))[:-3]:
-        old.unlink()
-
-
 class Api:
     """暴露给前端的桥。方法只做「调 core + 组返回值」,不含业务逻辑。
     js_api 非线程安全:前端按钮点击即禁用是第一道,这里的锁是第二道。"""
 
     def __init__(self):
         self._lib = None                 # 内存缓存(含 file_text 完整本体)
+        self._backup_batches = []
+        self._import_plan = None
+        self._rule_session = None
+        self._report_session = None
+        self._last_import_report = None
+        self._diagnostic_status = {'state': 'idle'}
+        self._diagnostic_draft = None
+        self._diagnostic_operation = None
+        self._compatibility_preview = None
         self._lock = threading.Lock()
+        self._backup_cleanup_preview = None
+        self._history_conversion_preview = None
+        self._history_conversion_job = None
+        self._history_preview_job = None
+        self._history_restore_preview = None
+        self._restored_history_vaults = set()
+        self._storage_scan = None
+        self._settings_lock = threading.Lock()
         self._window = None              # create_window 注入;set_title 切标题用(决策 4-C)
+        self._export_results = {}         # Session-only capabilities for successful output folders.
+        self._vault_registry = None
+        self._vault_guard = threading.RLock()
+        self._context_guard = threading.RLock()
+        import uuid
+        self._context_id = uuid.uuid4().hex
+
+    def _registry(self):
+        if self._vault_registry is None:
+            import atexit
+            import vault_registry
+            self._vault_registry = vault_registry.Registry()
+            # Hold through background work after the window closes; release at process exit.
+            atexit.register(self._vault_registry.close)
+        return self._vault_registry
+
+    def _vault_failure(self, exc):
+        result = {'error_code': getattr(exc, 'code', 'vaultInvalid'),
+                  'detail': f'{type(exc).__name__}: {exc}', 'needs_vault': ROOT is None}
+        if getattr(exc, 'created_path', None):
+            result['created_path'] = exc.created_path
+        return result
+
+    def _activate_vault(self, path, name=None):
+        previous = self._registry().current
+        row = self._registry().activate(path, name)
+        changed = previous is None or previous['id'] != row['id']
+        if not changed:
+            return {'ok': True, 'vault': row, 'context': self._context_id, 'changed': False}
+        _bind_vault(row['path'])
+        try:
+            import backup_history
+            backup_history.recover(DATA_JSON)
+        except Exception:
+            import backup_manager
+            backup_manager._warnings.add(str(DATA_JSON))
+        self._storage_scan = None
+        self._history_conversion_preview = None
+        self._history_restore_preview = None
+        self._restored_history_vaults.clear()
+        self._history_conversion_job = None
+        self._history_preview_job = None
+        self._lib = None
+        self._backup_batches = []
+        self._import_plan = None
+        self._export_results = {}
+        self._report_session = None
+        self._last_import_report = None
+        self._compatibility_preview = None
+        import uuid
+        self._context_id = uuid.uuid4().hex
+        return {'ok': True, 'vault': row, 'context': self._context_id, 'changed': True}
+
+    def _vault_busy(self):
+        return (self._rule_session is not None or self._import_plan is not None
+                or (self._history_preview_job is not None and self._history_preview_job['state'] == 'running')
+                or (self._history_conversion_job is not None and self._history_conversion_job['state'] == 'running')
+                or any(getattr(batch, 'running', False) for batch in self._backup_batches))
+
+    def get_vault_state(self):
+        try:
+            with self._context_guard:
+                raw = self._registry().snapshot()
+                return {'vaults': raw['vaults'], 'current': self._registry().current['id'] if self._registry().current else None,
+                        'context': self._context_id, 'has_vault': ROOT is not None,
+                        'version': APP_VERSION, 'build_id': APP_BUILD_ID}
+        except Exception as exc:
+            return self._vault_failure(exc)
+
+    def switch_vault(self, vault_id, context=None):
+        if not self._context_guard.acquire(blocking=False):
+            return {'error_code': 'vaultBusy'}
+        try:
+            if context is not None and context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if self._vault_busy():
+                return {'error_code': 'vaultBusy'}
+            rows = self._registry().snapshot()['vaults']
+            row = next((r for r in rows if r['id'] == vault_id), None)
+            if row is None:
+                return {'error_code': 'vaultInvalid'}
+            return self._activate_vault(row['path'])
+        except Exception as exc:
+            return self._vault_failure(exc)
+        finally:
+            self._context_guard.release()
+
+    def vault_request(self, context, method, args=None):
+        """Bind the full bridge call, including its auxiliary results, to one vault."""
+        blocked = {'vault_request', 'get_vault_state', 'switch_vault', 'open_vault', 'create_vault',
+                   'ensure_vault', 'recover_vault_registry', 'exit_vault_selection', 'get_settings', 'save_settings',
+                   'manage_vault', 'show_vault_folder'}
+        if not isinstance(method, str) or method.startswith('_') or method in blocked or not isinstance(args, list):
+            return {'error_code': 'vaultContextExpired'}
+        if method=='get_diagnostic_status':
+            # This immutable status snapshot must remain readable while the
+            # import holds the context lock. No paths, file I/O or mutations.
+            if context!=self._context_id or ROOT is None or args:return {'error_code':'vaultContextExpired'}
+            result=self.get_diagnostic_status()
+            return result if context==self._context_id else {'error_code':'vaultContextExpired'}
+        with self._context_guard:
+            if context != self._context_id or ROOT is None:
+                return {'error_code': 'vaultContextExpired'}
+            preview = self._history_preview_job
+            if preview is not None and preview['state'] == 'running' and method not in {
+                    'get_history_preview', 'cancel_history_preview', 'start_storage_scan', 'get_storage_scan',
+                    'open_storage_folder', 'open_storage_export', 'get_conversations', 'get_conversation', 'search', 'get_catalog'}:
+                return {'error_code': 'vaultBusy'}
+            job = self._history_conversion_job
+            if job is not None and job['state'] == 'running' and method not in {
+                    'get_history_conversion', 'cancel_history_conversion', 'start_storage_scan', 'get_storage_scan',
+                    'open_storage_folder', 'open_storage_export', 'get_conversations', 'get_conversation', 'search', 'get_catalog'}:
+                return {'error_code': 'vaultBusy'}
+            function = getattr(self, method, None)
+            if not callable(function):
+                return {'error_code': 'vaultContextExpired'}
+            return function(*args)
+
+    def manage_vault(self, action, vault_id, value=None, confirmed=False, context=None):
+        if not self._context_guard.acquire(blocking=False):return {'error_code': 'vaultBusy'}
+        try:
+            if context is not None and context != self._context_id:return {'error_code': 'vaultContextExpired'}
+            if self._vault_busy():return {'error_code': 'vaultBusy'}
+            if action not in {'rename', 'remove', 'move'}:return {'error_code': 'vaultInvalid'}
+            if action in {'remove', 'move'} and confirmed is not True:return {'cancelled': True}
+            row=next((r for r in self._registry().snapshot()['vaults'] if r['id']==vault_id),None)
+            if row is None:return {'error_code': 'vaultInvalid'}
+            was_current=self._registry().current is not None and self._registry().current['id']==vault_id
+            if action=='move':
+                parent=self._pick_dir(Path(row['path']).parent)
+                if parent is None:return {'cancelled': True}
+                value=parent
+            result=self._registry().manage(action,vault_id,value)
+            changed=was_current and action in {'remove','move'}
+            if changed:
+                global ROOT, LIBRARY, MD_DIR, ATTACH_DIR, DATA_JSON, CHANGELOG, SRC_ROOT
+                if action=='remove':ROOT=LIBRARY=MD_DIR=ATTACH_DIR=DATA_JSON=CHANGELOG=SRC_ROOT=None
+                else:
+                    _bind_vault(result['vault']['path'])
+                    if result.get('recovery_warning'):
+                        try:self._registry().snapshot()
+                        except Exception:ROOT=LIBRARY=MD_DIR=ATTACH_DIR=DATA_JSON=CHANGELOG=SRC_ROOT=None
+                self._lib=None;self._backup_batches=[];self._import_plan=None;self._export_results={}
+                self._report_session=None;self._last_import_report=None;self._compatibility_preview=None
+                import uuid
+                self._context_id=uuid.uuid4().hex
+            return dict(result,ok=True,changed=changed,updated=not changed,context=self._context_id)
+        except Exception as exc:return self._vault_failure(exc)
+        finally:self._context_guard.release()
+
+    def show_vault_folder(self, vault_id, context=None):
+        with self._context_guard:
+            if context is not None and context != self._context_id:return {'error_code': 'vaultContextExpired'}
+            try:
+                row=next((r for r in self._registry().snapshot()['vaults'] if r['id']==vault_id),None)
+                if row is None:return {'error_code': 'vaultInvalid'}
+                path=Path(row['path']).resolve(strict=True)
+                if not path.is_dir():return {'error_code': 'vaultInvalid'}
+                os.startfile(str(path));return {'ok': True,'updated': True,'path': str(path)}
+            except Exception as exc:return {'error_code': 'vaultFolderOpenFailed','detail': str(exc)}
+
+    def open_vault(self, context=None):
+        if not self._context_guard.acquire(blocking=False):
+            return {'error_code': 'vaultBusy'}
+        try:
+            if context is not None and context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if self._vault_busy():
+                return {'error_code': 'vaultBusy'}
+            try:
+                chosen = self._pick_dir(APP_DIR)
+                if chosen is None:
+                    return {'cancelled': True, 'needs_vault': True}
+                return self._activate_vault(chosen)
+            except Exception as exc:
+                return self._vault_failure(exc)
+        finally:
+            self._context_guard.release()
+
+    def create_vault(self, name='Multichat Vault', context=None):
+        if not self._context_guard.acquire(blocking=False):
+            return {'error_code': 'vaultBusy'}
+        try:
+            if context is not None and context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if self._vault_busy():
+                return {'error_code': 'vaultBusy'}
+            try:
+                import vault_registry
+                name = vault_registry.display_name(name)
+                # Check registration before any new vault directory is created.
+                self._registry().snapshot()
+                parent = self._pick_dir(APP_DIR)
+                if parent is None:
+                    return {'cancelled': True, 'needs_vault': True}
+                root = vault_registry.create(parent, name)
+                try:
+                    return self._activate_vault(root, name)
+                except Exception as exc:
+                    result = self._vault_failure(exc)
+                    result['created_path'] = str(root)  # Keep the recoverable folder on failure.
+                    return result
+            except Exception as exc:
+                return self._vault_failure(exc)
+        finally:
+            self._context_guard.release()
+
+    def recover_vault_registry(self, confirmed=False):
+        if confirmed is not True:
+            return {'cancelled': True}
+        with self._vault_guard:
+            try:
+                return {'needs_vault': True, 'preserved_path': self._registry().recover()}
+            except Exception as exc:
+                return self._vault_failure(exc)
+
+    def exit_vault_selection(self):
+        if ROOT is None and self._window is not None:
+            self._window.destroy()
+        return {'cancelled': True}
+
+    def _close_vault(self):
+        self._compatibility_preview=None
+        self._report_session=None;self._last_import_report=None
+        self._diagnostic_draft=None;self._diagnostic_status={'state':'idle'}
+        if not any(b.running for b in self._backup_batches):
+            self._release_import_rules()
+        if self._vault_registry is not None:
+            self._vault_registry.close()
+
+    def _ensure_import_rules(self):
+        import import_engine
+        import compat_reports
+        if self._rule_session is None:
+            self._rule_session = import_engine.begin_import()
+        compat_reports.event('set_snapshot',self._rule_session.snapshot)
+        return self._rule_session
+
+    def _release_import_rules(self):
+        if self._rule_session is not None:
+            self._rule_session.close()
+            self._rule_session = None
+
+    def _replace_import_rules(self, folders):
+        self._release_import_rules()
+        self._import_plan = None
+        self._backup_batches = []
+        import compat_reports
+        compat_reports.event('bind_inputs',folders)
+        session = self._ensure_import_rules()
+        session.bind(folders)
+        compat_reports.event('source_identity',session.sources)
+        return session
+
+    def cancel_pending_import(self):
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            if any(b.running for b in self._backup_batches):
+                return {'error_code': 'downloadBusy'}
+            if (self._import_plan is None and not self._backup_batches
+                    and self._report_session is None and self._rule_session is None):
+                return {'cancelled': True}
+            return self._operation_call('import', self._cancel_pending_import, ())
+
+    def _cancel_pending_import(self):
+        self._import_plan = None
+        self._backup_batches = []
+        return {'cancelled': True}
 
     def _library(self):
         if self._lib is None:
             self._lib = core.load_library(DATA_JSON)
+            if ATTACH_DIR is not None:
+                self._lib.attachments_dir = Path(ATTACH_DIR)
         return self._lib
+
+    def _operation_call(self, action, function, args, options=None):
+        import compat_reports as reports
+        observer=None
+        if action=='import':
+            fresh=getattr(function,'__name__','') in ('_scan_import','_scan_and_merge','_scan_new_claude_account')
+            if fresh or self._report_session is None:
+                self._last_import_report=None
+                self._diagnostic_draft=None
+                import secrets
+                self._diagnostic_operation=secrets.token_hex(16)
+                self._diagnostic_status={'state':'collecting','context':self._context_id,'operation_id':self._diagnostic_operation}
+                try:
+                    import import_engine
+                    self._report_session=reports.Collector(import_engine.capture(),APP_VERSION,APP_BUILD_ID)
+                except Exception:self._report_session=None
+            observer=self._report_session
+        with reports.bind(observer):
+            try:result=function(*args)
+            except Exception as error:
+                reports.event('failed',error)
+                result={'error_code':'internal','detail':f'{type(error).__name__}: {error}'}
+            if action=='import' and isinstance(result,dict) and not (result.get('needs_accounts') or result.get('needs_download')):
+                if not result.get('error_code') or (self._import_plan is None and not self._backup_batches):
+                    self._release_import_rules()
+            if not isinstance(result,dict) or result.get('needs_accounts') or result.get('needs_download'):return result
+            log_status='written'
+            try:
+                import operation_log
+                operation_log.record(ROOT/'operations',action,result,options)
+            except Exception as error:
+                log_status='failed';result['operation_log_warning']=type(error).__name__
+            if action == 'import' and result.get('cancelled') and not result.get('error_code'):
+                # Finish the operation log only. Saved diagnostic history is independent.
+                self._report_session = None
+                self._last_import_report = None
+                self._diagnostic_draft = None
+                self._diagnostic_operation = None
+                self._diagnostic_status = {'state': 'idle'}
+                return result
+            if observer is not None:
+                try:
+                    self._last_import_report=observer.finish(result,operation_log=log_status)
+                    result['diagnostic_report']=self._retain_diagnostic(observer)
+                except Exception:
+                    self._last_import_report=None
+                    self._diagnostic_status={'state':'failed','context':self._context_id,'error_code':'diagnosticGenerateFailed'}
+                    result['diagnostic_report']=dict(self._diagnostic_status)
+                self._report_session=None
+            elif action=='import':
+                self._diagnostic_status={'state':'failed','context':self._context_id,'error_code':'diagnosticGenerateFailed'}
+                result['diagnostic_report']=dict(self._diagnostic_status)
+            return result
+
+    def _retain_diagnostic(self,observer):
+        """Independent evidence/storage failures must never rewrite an import result."""
+        import diagnostic_reports as diagnostics
+        old=json.loads(self._last_import_report.shared_bytes)
+        info=dict(context=self._context_id,operation_id=self._diagnostic_operation,
+                  import_failed=old['outcome'] in ('rejected','failed','recovery_required'),
+                  import_issue=old['issues'][0]['code'] if old['issues'] else 'INPUT_INVALID')
+        self._diagnostic_status=dict(state='generating',**info)
+        doc=None
+        try:
+            doc=diagnostics.build(self._last_import_report,observer.snapshot,observer.roots,observer.source_baseline,observer.rejection)
+            self._diagnostic_draft=(self._context_id,str(Path(ROOT).resolve()),doc)
+            result=diagnostics.History(ROOT).persist(doc)
+            self._diagnostic_status=dict(state='saved',**info,**result)
+        except Exception:
+            self._diagnostic_status=dict(state='failed',**info,
+                                     error_code='diagnosticSaveFailed' if doc is not None else 'diagnosticGenerateFailed')
+        return dict(self._diagnostic_status)
+
+    def get_diagnostic_status(self):
+        # A short immutable snapshot remains readable during the context-locked scan.
+        status=dict(self._diagnostic_status)
+        return status if status.get('context',self._context_id)==self._context_id else {'state':'idle'}
+
+    def _diagnostic_action(self,action,*,with_history=True):
+        context=self._context_id
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            if context!=self._context_id:return {'error_code':'vaultContextExpired'}
+            try:
+                import diagnostic_reports
+                return action(diagnostic_reports.History(ROOT) if with_history else None)
+            except Exception as exc:return {'error_code':'diagnosticPreviewExpired' if str(exc)=='diagnosticPreviewExpired' else 'diagnosticUnavailable'}
+
+    def list_diagnostic_reports(self,offset=0,limit=100):
+        return self._diagnostic_action(lambda history:history.list(offset,limit))
+
+    def get_diagnostic_report(self,report_id=None):
+        def read(_):
+            draft=self._diagnostic_draft
+            if self._diagnostic_status.get('state')=='failed' and draft is not None and draft[:2]==(self._context_id,str(Path(ROOT).resolve())):
+                doc=draft[2]
+                if report_id is None or report_id==doc['report_id']:
+                    import diagnostic_reports
+                    import hashlib
+                    data=diagnostic_reports.render(doc)
+                    return dict(available=True,saved=False,report_id=doc['report_id'],report=doc,
+                        markdown=data.decode('utf-8'),filename=diagnostic_reports.filename(doc),digest=hashlib.sha256(data).hexdigest())
+            import diagnostic_reports
+            history=diagnostic_reports.History(ROOT)
+            if report_id is None:
+                rows=history.list(limit=1)['reports']
+                if not rows:return {'available':False}
+                chosen=rows[0]['report_id']
+            else:chosen=report_id
+            return dict(available=True,**history.read(chosen))
+        return self._diagnostic_action(read,with_history=False)
+
+    def get_diagnostic_folder(self):
+        return self._diagnostic_action(lambda history:dict(path=str(history.root),exists=history.root.is_dir()))
+
+    def open_diagnostic_folder(self):
+        def open_folder(history):
+            history.guard(history.root)
+            if not history.root.is_dir():return {'error_code':'diagnosticFolderMissing'}
+            try:os.startfile(str(history.root))
+            except OSError:return {'error_code':'diagnosticFolderOpenFailed','path':str(history.root)}
+            return {'ok':True}
+        return self._diagnostic_action(open_folder)
+
+    def export_diagnostic_report(self,report_id,expected_digest=None):
+        def export(_):
+            # Check selection before opening a dialog; no source backup is reread.
+            preview=self.get_diagnostic_report(report_id)
+            if not preview.get('available'):return {'error_code':'diagnosticUnavailable'}
+            if expected_digest is not None and expected_digest!=preview['digest']:return {'error_code':'diagnosticPreviewExpired'}
+            selected=self._pick_dir(ROOT)
+            if selected is None:return {'cancelled':True}
+            if preview.get('saved') is False:
+                directory=Path(selected)
+                if directory.is_symlink() or directory.is_junction():return {'error_code':'diagnosticUnavailable'}
+                directory=directory.resolve(strict=True)
+                history_root=Path(ROOT).resolve()/'diagnostics'
+                if not directory.is_dir() or directory.is_relative_to(history_root):return {'error_code':'diagnosticUnavailable'}
+                import compat_reports
+                path=directory/preview['filename']
+                compat_reports._atomic_new(path,preview['markdown'].encode('utf-8'))
+                return dict(saved=True,report_id=report_id,path=str(path))
+            import diagnostic_reports
+            return diagnostic_reports.History(ROOT).export(report_id,selected,expected_digest)
+        return self._diagnostic_action(export,with_history=False)
+
+    def _report_bundle(self,token):
+        if self._last_import_report is None or not isinstance(token,str) or token!=self._last_import_report.token:
+            raise ValueError('REPORT_EXPIRED')
+        return self._last_import_report
+
+    def _compatibility_action(self, action, *, mutable=False):
+        if ROOT is None:return {'error_code':'vaultRequired'}
+        context=self._context_id
+        if not self._context_guard.acquire(blocking=False):return {'error_code':'RULE_BUSY'}
+        try:
+            if context!=self._context_id:return {'error_code':'vaultContextExpired'}
+            if mutable and self._vault_busy():return {'error_code':'RULE_BUSY'}
+            return action()
+        except Exception as exc:
+            from rule_packages import PackageError
+            return {'error_code':exc.code if isinstance(exc,PackageError) else 'RULE_OPERATION_FAILED'}
+        finally:self._context_guard.release()
+
+    def get_import_compatibility(self):
+        def read():
+            from rule_packages import Store
+            return dict(busy=self._vault_busy(),**Store().status())
+        return self._compatibility_action(read)
+
+    def preview_import_rule_package(self):
+        def preview():
+            from rule_packages import Store, PackageError
+            self._compatibility_preview=None
+            store=Store()
+            if not store.trust:raise PackageError('RULE_SIGNING_NOT_READY')
+            selected=self._window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=False,
+                                                     file_types=('Rule package (*.zip)',)) if self._window else None
+            if not selected:return {'cancelled':True}
+            candidate=store.preview(selected[0])
+            import secrets
+            token=secrets.token_hex(16)
+            self._compatibility_preview=(token,'install',candidate)
+            return dict(token=token,kind='install',**candidate.describe())
+        return self._compatibility_action(preview,mutable=True)
+
+    def preview_import_rule_restore(self, builtin=False):
+        def preview():
+            from rule_packages import Store
+            self._compatibility_preview=None
+            candidate=Store().preview_restore(builtin=builtin)
+            import secrets
+            token=secrets.token_hex(16)
+            self._compatibility_preview=(token,'restore',candidate)
+            return dict(token=token,kind='restore',**candidate)
+        return self._compatibility_action(preview,mutable=True)
+
+    def confirm_import_rule_change(self, token, confirmed=False, recovery=False):
+        def commit():
+            from rule_packages import Store, PackageError
+            preview=self._compatibility_preview
+            if not preview or type(token) is not str or preview[0]!=token:
+                raise PackageError('RULE_PREVIEW_EXPIRED')
+            if confirmed is not True:raise PackageError('RULE_CONFIRMATION_REQUIRED')
+            self._compatibility_preview=None
+            _,kind,candidate=preview
+            if kind=='install':return Store().install(candidate,confirmed=True,recovery=recovery)
+            return Store().restore(builtin=candidate['builtin'],confirmed=True,
+                expected_digest=candidate['current_digest'],expected_target_digest=candidate['target_digest'])
+        return self._compatibility_action(commit,mutable=True)
+
+    def discard_import_rule_preview(self, token):
+        def discard():
+            if self._compatibility_preview and self._compatibility_preview[0]==token:
+                self._compatibility_preview=None
+            return {'ok':True}
+        return self._compatibility_action(discard)
+
+    def get_import_report(self):
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            if self._last_import_report is None:return {'available':False}
+            return dict(available=True,**self._last_import_report.preview())
+
+    def dismiss_import_report(self,token):
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            try:self._report_bundle(token)
+            except ValueError:return {'error_code':'reportExpired'}
+            self._last_import_report=None;self._report_session=None
+            return {'ok':True}
+
+    def get_import_compatibility_details(self,token):
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            try:return self._report_bundle(token).local_details()
+            except ValueError:return {'error_code':'reportExpired'}
+
+    def preview_import_report_appendix(self,token,selections):
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            try:return self._report_bundle(token).preview_appendix(selections)
+            except Exception:return {'error_code':'reportInvalidSelection'}
+
+    def confirm_import_report_appendix(self,token,review_token):
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            try:return self._report_bundle(token).confirm_appendix(review_token)
+            except Exception:return {'error_code':'reportExpired'}
+
+    def save_import_report(self,token,formats=None,appendix_token=None):
+        with self._context_guard:
+            if ROOT is None:return {'error_code':'vaultRequired'}
+            try:bundle=self._report_bundle(token)
+            except ValueError:return {'error_code':'reportExpired'}
+            try:chosen=self._pick_dir(ROOT)
+            except Exception:return {'error_code':'reportSaveFailed'}
+            if chosen is None:return {'cancelled':True}
+            try:return bundle.save(chosen,formats if formats is not None else ['json','markdown'],appendix_token)
+            except Exception:return {'error_code':'reportSaveFailed'}
+
+    def get_operation_months(self):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import operation_log
+                return {'months': operation_log.months(ROOT / 'operations')}
+            except Exception as error:
+                return {'error_code': 'operationLogUnavailable', 'detail': type(error).__name__}
+
+    def read_operation_month(self, month):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import operation_log
+                return {'month': month, 'content': operation_log.read(ROOT / 'operations', month)}
+            except Exception as error:
+                return {'error_code': 'operationLogUnavailable', 'detail': type(error).__name__}
+
+    def open_operation_folder(self):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import operation_log
+                path = operation_log.directory(ROOT / 'operations')
+                path.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(path))
+                return {'ok': True}
+            except Exception as error:
+                return {'error_code': 'operationFolderOpenFailed', 'detail': type(error).__name__}
+
+    def cancel_import_plan(self, token):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('import', self._cancel_import_plan, (token,))
+
+    def _cancel_import_plan(self, token):
+        with self._lock:
+            if self._import_plan is None or not isinstance(token, str) or token != self._import_plan['token']:
+                return {'error_code': 'invalidBackup'}
+            self._import_plan = None
+            return {'cancelled': True}
+
+    def get_catalog(self):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            import catalog
+            return catalog.overview(self._library())
+
+    def get_sidebar(self):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            import sidebar
+            with self._lock:
+                try:
+                    return sidebar.load(DATA_JSON.parent / 'sidebar.json', self._library())
+                except Exception as e:
+                    return {'error_code': 'internal', 'detail': f'{type(e).__name__}: {e}'}
+
+    def edit_sidebar(self, action, options=None):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call(action if isinstance(action, str) else 'catalog', self._edit_sidebar, (action, options), options)
+
+    def _edit_sidebar(self, action, options=None):
+        import sidebar
+        with self._lock:
+            try:
+                return sidebar.change(DATA_JSON.parent / 'sidebar.json', core.load_library(DATA_JSON),
+                                      action, options if isinstance(options, dict) else {})
+            except core.BackupValidationError as e:
+                return {'error_code': 'invalidBackup', 'detail': str(e)}
+            except Exception as e:
+                return {'error_code': 'internal', 'detail': f'{type(e).__name__}: {e}'}
+
+    def edit_catalog(self, action, options=None):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('catalog', self._edit_catalog, (action, options), options)
+
+    def _edit_catalog(self, action, options=None):
+        """Prepare an independent snapshot; commit once, then publish the new cache."""
+        import catalog
+        options = options if isinstance(options, dict) else {}
+        with self._lock:
+            try:
+                lib = core.load_library(DATA_JSON)
+                if ATTACH_DIR is not None:
+                    lib.attachments_dir = Path(ATTACH_DIR)
+                extra = {}
+                if action == 'create_account':
+                    lib, row = catalog.create_account(lib, options.get('source'), options.get('label'))
+                    extra['account_id'] = row['id']
+                elif action == 'rename_account':
+                    lib = catalog.rename_account(lib, options.get('account_id'), options.get('label'))
+                elif action == 'assign_account':
+                    lib = catalog.assign_account(lib, options.get('ids'), options.get('account_id'))
+                elif action == 'memberships':
+                    lib = catalog.set_memberships(lib, options.get('ids'), options.get('project_id'))
+                else:
+                    raise core.BackupValidationError('Unsupported catalog operation')
+                core.save_library(lib, DATA_JSON, reason='account_change', attachments_dir=ATTACH_DIR)
+                self._lib = lib
+                return {'ok': True, **extra}
+            except core.BackupValidationError as e:
+                return {'error_code': 'invalidBackup', 'detail': str(e)}
+            except Exception as e:
+                return {'error_code': 'internal', 'detail': type(e).__name__ + ': ' + str(e)}
+
+    def search_catalog(self, q):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            import catalog
+            if not isinstance(q, str) or not q.strip():
+                return []
+            q = q.lower()
+            cat = catalog.overview(self._library())
+            out = []
+            for p in cat['projects']:
+                if q in '\n'.join(p.get(k) or '' for k in ('name', 'description', 'prompt_template')).lower():
+                    out.append({'id': p['id'], 'kind': 'project', 'name': p['name'],
+                                'account_id': p['account_id'], 'source': p['source'], 'project_id': p['id']})
+                for doc in p['docs']:
+                    if q in (doc['filename'] + '\n' + doc['content']).lower():
+                        out.append({'id': p['id'], 'document_uuid': doc['uuid'], 'kind': 'document',
+                            'name': doc['filename'], 'account_id': p['account_id'],
+                            'source': p['source'], 'project_id': p['id']})
+            for m in cat['memories']:
+                if q in (m['path'] + '\n' + m['content']).lower():
+                    out.append({'id': m['id'], 'kind': 'memory', 'name': m['path'],
+                                'account_id': m['account_id'], 'source': m['source'], 'project_id': m['project_id']})
+            return out
 
     # ---- 启动链第一环(B3 甲案,Stone 拍板 2026-07-11) ----
 
     def ensure_vault(self):
-        r"""vault 就位保证:前端 pywebviewready 链第一调,先于一切数据 Api。
-        源码态 / 冻结态已有有效 config → 直接 ok(现行为零变,Z3)。
-        冻结态无有效 config(首跑或 config 失效)→ 弹 vault 位置选择框:
-          取消 → destroy 退出 app(首跑无库可看,空壳违反 §5.7;拍板:取消=退出);
-          确认 → 定根(位置\MultiChatVault 默认新建;既有根经采用判定直接用,C-1)
-               → 建两区(sources\ 输入区[老根沿用既有 源文件\,不建第二输入区]
-                 + library\ 写区,结构约束不合成一锅)
-               → 写 config → 绑定 ROOT 家族。
-        ★ 半态纪律(Stone 2026-07-11):config.json 是提交点,恒最后写——
-          建区中途失败时 config 不存在,下次启动重走选择器,mkdir(exist_ok=True)
-          吸收已建目录;半态被下次启动干净识别、自愈,不留模糊态(此性质有断言把守)。
-        §5.9:mkdir(不可逆副作用)排在用户确认之后;取消路径零副作用。
-        初始目录传 APP_DIR:恒存在(exe/源码自身目录),不落 _pick_dir 的 ROOT
-        fallback——此刻 ROOT 可能未绑定。"""
-        if ROOT is not None:
-            return {"ok": True}
-        chosen = self._pick_dir(APP_DIR)
-        if chosen is None:
-            self._window.destroy()   # 首跑取消 = 退出;窗已销毁,返回值仅防御
-            return {"cancelled": True}
-        # v0.9 批C C-1(Stone 拍板根名):用户选的是**位置**,根 = 位置\MultiChatVault
-        # (与 exe 名 MultiChatArchive 天然区分:程序叫 Archive,库叫 Vault)。
-        # ★ 采用判定(超字面分支,自带断言 §5.8):所选目录自身名为 MultiChatVault,
-        #   或已同时含两区(输入区双轨认 sources\ 或 源文件\ + library\,vault 形状)
-        #   → 直接当根——否则自愈路径(config 丢失/vault 搬家后重选既有根)会错误
-        #   嵌套出 MultiChatVault\MultiChatVault\。
-        if chosen.name == "MultiChatVault" or (
-                ((chosen / "sources").is_dir() or (chosen / "源文件").is_dir())
-                and (chosen / "library").is_dir()):
-            root = chosen
-        else:
-            root = chosen / "MultiChatVault"
-        try:
-            root.mkdir(parents=True, exist_ok=True)
-            # 新建区用英文 sources(批C尾 问题1 甲案);既有 源文件\ 的老根经采用判定
-            # 直接用、不再建 sources——exist_ok 下建了也无害,但双输入区会歧义,不建
-            if not (root / "源文件").is_dir():
-                (root / "sources").mkdir(exist_ok=True)
-            (root / "library").mkdir(exist_ok=True)
-            CONFIG_JSON.write_text(
-                json.dumps({"vault_path": str(root)}, ensure_ascii=False, indent=1),
-                encoding="utf-8")   # 官方序列化器,不手拼(宪法 §四)
-        except Exception as e:   # 例:MultiChatVault 处有同名文件挡道 → 报错;config 未写,半态自愈
-            return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
-        _bind_vault(root)
-        return {"ok": True}
+        """Resume a validated external vault, or return a selectable no-vault state."""
+        with self._context_guard:
+            if ROOT is not None:  # Explicit isolated fixture, or already initialized instance.
+                return {"ok": True, "context": self._context_id}
+            with self._vault_guard:
+                try:
+                    registry = self._registry()
+                    registry.initialize_settings(LEGACY_SETTINGS_JSON)
+                    row = registry.resume(CONFIG_JSON, globals().get('LEGACY_VAULT'))
+                    if row is None:
+                        return {'needs_vault': True}
+                    _bind_vault(row['path'])
+                    return {'ok': True, 'vault': row, 'context': self._context_id}
+                except Exception as exc:
+                    return self._vault_failure(exc)
 
     # ---- 浏览(只读) ----
 
     def get_conversations(self):
-        """列表元数据(D1a 减字段:恰好 5 键,画树所需;从零构造新 dict,缓存本体不碰)。
+        """列表元数据含复合 id；从零构造新 dict，缓存本体不碰。
         正文按需走 get_conversation;搜索走 search——全库拼接文本不再下发
         (启动大 payload 3.02s 的元凶)。updated_at 列表侧现无读者,保留系有意
         (真消费点在 get_conversation 返回值的对话头行)。"""
-        out = []
-        for c in self._library():
-            out.append({
-                "uuid": c.get("uuid") or "",
-                "source": c.get("source") or "claude",   # 前端 source 分组即此生效
-                "name": c.get("name") or "",
-                "created_at": c.get("created_at") or "",
-                "updated_at": c.get("updated_at") or "",
-            })
-        out.sort(key=lambda x: x["created_at"], reverse=True)
-        return out
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            out = []
+            for c in self._library():
+                out.append({
+                    "id": core.conversation_id(c),
+                    "uuid": c.get("uuid") or "",
+                    "source": c.get("source") or "claude",   # 前端 source 分组即此生效
+                    "account_id": c.get('account_id') or '',
+                    "name": c.get("name") or "",
+                    "created_at": (core.creation_time(c).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                                   if core.calendar_date(c) else ""),
+                    "updated_at": c.get("updated_at") or "",
+                })
+            out.sort(key=core.creation_time, reverse=True)
+            return out
 
     def get_conversation(self, uuid):
         """单篇完整块。剥 file_text/input 的是返回给前端的深拷贝副本——
         缓存本体保持完整,否则之后 export_md 会丢附件内容。"""
-        for c in self._library():
-            if c.get("uuid") == uuid:
-                slim = json.loads(json.dumps(c, ensure_ascii=False))
-                for m in slim.get("messages") or []:
-                    for b in m.get("blocks") or []:
-                        b.pop("file_text", None)
-                        b.pop("input", None)
-                return slim
-        return None
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            library = self._library()
+            candidates = [c for c in library if core.conversation_id(c) == uuid]
+            if not candidates:
+                candidates = [c for c in library if c.get("uuid") == uuid]
+            if len(candidates) != 1:
+                return None
+            c = candidates[0]
+            slim = json.loads(json.dumps(c, ensure_ascii=False))
+            slim["id"] = core.conversation_id(c)
+            if c.get('source') == 'gemini':
+                import gemini_store
+                slim['gemini_links'] = gemini_store.reading_links(library, c)
+            restored_history = (Path(ROOT) / 'library/.restored-history.json').is_file()
+            for block in slim.get('gemini',{}).get('unassigned_files',[]):block.pop('data_b64',None)
+            for m in slim.get("messages") or []:
+                # Only explicit relationships in this message, with a usable local image.
+                # Never borrow a same-named file or another message's association.
+                images, ambiguous = {}, set()
+                for b in m.get("blocks") or []:
+                    url, saved = b.get('source_url'), b.get('saved')
+                    if restored_history and b.get('t') in ('file', 'created_file', 'artifact'):
+                        try:
+                            target, error = self._resolve_attachment(saved) if isinstance(saved, str) and saved else (None, 'attachmentMissing')
+                        except (OSError, ValueError):
+                            target, error = None, 'attachmentMissing'
+                        if error:
+                            # Display-only marker: original archive fields and references stay intact.
+                            b['history_reference'] = True
+                            b.pop('saved', None)
+                            saved = None
+                    if b.get('t') == 'file' and isinstance(url, str) and url and isinstance(saved, str) and saved:
+                        try:
+                            target, error = self._resolve_attachment(saved)
+                        except (OSError, ValueError):
+                            target, error = None, 'attachmentMissing'
+                        if not error and target.suffix.lower() in IMAGE_EXT:
+                            if url in images and images[url] != saved:
+                                ambiguous.add(url)
+                            images[url] = saved
+                    b.pop("file_text", None)
+                    b.pop("input", None)
+                    b.pop('data_b64', None)
+                m.pop('local_images', None)
+                if any(b.get('t') == 'file' and b.get('source_url') for b in m.get('blocks') or []):
+                    m['local_images'] = {url: saved for url, saved in images.items() if url not in ambiguous}
+            return slim
 
     def search(self, q):
-        """后端搜索(D1a):返回命中 uuid 列表(空查询前端不发,此处返 None 仅防御)。
+        """后端搜索：返回命中复合 id 列表，空查询返回 None。
         匹配语义与旧前端逐字节等价——干草堆构造同源于旧 get_conversations:
           在范围:name / summary / 一切含 text 的块(thinking 在内);
           不在范围:tool 块名 / 附件名 atts / created_file.file_text / artifact.input。
         针由前端 trim().toLowerCase() 生成、原样传入,后端只 lower 干草堆(旧分工不变)。
         不进 _lock:scan_and_merge 全程在新对象图上工作、最后整体替换 self._lib,
-        读旧引用始终是一致快照;export_md 会原地重标 saved(幂等),但本方法从不读
-        saved、不迭代块 dict 本身,dict 读写各自 GIL 内原子——动了结构也读得对。
+        读旧引用始终是一致快照；导出不修改缓存或 saved。
         异常不接:经桥 reject 为 JS Error,前端 catch 走 status 报错(甲案)。
         ★ 逐块现走,不建 search_text 缓存。
           理由:正文已驻留内存,建缓存 +~30MB;且 scan_and_merge 后缓存必须重建
           (一整类 staleness bug)。50ms 防抖后无感(真实往返 ≈52ms)。
           重开条件:库涨到约 10k 篇(50ms → ~350ms)时再议。
           加缓存是本方法内部的局部改动,不动前端契约——可逆。"""
-        if not isinstance(q, str) or not q:
-            return None
-        out = []
-        for c in self._library():
-            buf = [c.get("name") or "", c.get("summary") or ""]
-            for m in c.get("messages") or []:
-                for b in m.get("blocks") or []:
-                    if b.get("text"):
-                        buf.append(b["text"])
-            if q in "\n".join(buf).lower():
-                out.append(c.get("uuid") or "")
-        return out
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            if not isinstance(q, str) or not q:
+                return None
+            out = []
+            library=self._library()
+            for c in library:
+                buf = [c.get("name") or "", c.get("summary") or ""]
+                for m in c.get("messages") or []:
+                    for b in m.get("blocks") or []:
+                        if b.get("text"):
+                            buf.append(b["text"])
+                if c.get('source')=='gemini':
+                    import gemini_store
+                    buf.extend(gemini_store.search_parts(library,c))
+                if q in "\n".join(buf).lower():
+                    out.append(core.conversation_id(c))
+            return out
+
+    def project_search(self, q):
+        """Read-only all-account phrase search, with literal non-overlapping counts.
+
+        Uses the ordinary search fields, but keeps its response contract separate.
+        No conversation bodies or attachment contents are sent to the result list.
+        """
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            if not isinstance(q, str) or not q.strip():
+                return []
+            needle = q.strip().lower()
+            out = []
+            library=self._library()
+            for c in library:
+                parts = [c.get('name') or '', c.get('summary') or '']
+                for message in c.get('messages') or []:
+                    parts.extend(block['text'] for block in message.get('blocks') or []
+                                 if block.get('text'))
+                if c.get('source')=='gemini':
+                    import gemini_store
+                    parts.extend(gemini_store.search_parts(library,c))
+                text = '\n'.join(parts)
+                folded = text.lower()
+                hits = folded.count(needle)
+                if not hits:
+                    continue
+                pos = folded.find(needle)
+                snippet = text[max(0, pos - 45):pos + min(len(needle), 100) + 90]
+                out.append(dict(id=core.conversation_id(c), name=c.get('name') or '',
+                                source=c.get('source') or 'claude',
+                                account_id=c.get('account_id') or '',
+                                created_at=c.get('created_at') or '', hits=hits,
+                                snippet=' '.join(snippet.split())))
+            return out
 
     # ---- 两个按钮(写库,锁内;弹框在锁外) ----
 
@@ -275,114 +1035,590 @@ class Api:
         r = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=str(initial))
         return Path(r[0]) if r else None
 
-    def _export_target(self, chosen):
-        # (v0.9 批D 收尾:本方法回归仅服务 all 档——非 all 走 _export_named_target
-        #  语义命名,天然不触 MD_DIR 原样分支,雷 1 对子集的活口就此焊死)
-        r"""丁案(Stone 拍板 2026-07-10):导出目标目录的确定性选取。
-        ★ 只在锁内、emptyLibrary 守卫之后调用(§5.9)——② 的 mkdir 是不可逆副作用,
-          守卫前跑会让空库点导出在用户磁盘留空目录,连点 N 次静默逼近 99 上限,
-          exportDirExhausted 报「均被占用」而占用者是它自己。
-        ① 所选/md 合成路径(或所选自身)== library\md → 返回 MD_DIR 原样、不建:
-           默认路径(初始目录 library\ 一路确认)逐字节同位;直选 library\md 同走原样,
-           否则会在正典目录里再建一层 md(第二真相源)。口径 normcase(str(resolve())),
-           显式大小写不敏感。
-        ② 否则原子新建 md / md-2 / …:mkdir(parents=True, exist_ok=False) 捕
-           FileExistsError 续试——空目录由创建操作的原子性保证,不由 exists() 探测
-           保证(TOCTOU);core 侧 mkdir(exist_ok=True) 幂等无害,零 diff。
-           core.py:642 的 unlink 因此恒跑在 MD_DIR 或刚建的空目录上,删除集恒为 ∅
-           (数学性质,非概率)。⚠️ 别把本方法"优化"成直用所选目录——unlink 雷与
-           core.py:648 附件覆写雷都会上用户磁盘(铁律 15 / §5.8)。
-        ③ md 至 md-99 全被占 → None(exportDirExhausted,拒绝导出,零写入)。
-        代价如实:重复导出堆叠 md-2/md-3(含中途失败留下的空目录),旧的用户自删(挂账 #13)。"""
-        canon = os.path.normcase(str(MD_DIR.resolve()))
-        if os.path.normcase(str(Path(chosen).resolve())) == canon \
-           or os.path.normcase(str((Path(chosen) / "md").resolve())) == canon:
-            return MD_DIR
-        for i in range(1, 100):
-            target = Path(chosen) / ("md" if i == 1 else f"md-{i}")
-            try:
-                target.mkdir(parents=True, exist_ok=False)
-                return target
-            except FileExistsError:
-                continue
-        return None
+    def _pick_dirs(self, initial):
+        """首页专用原生目录多选；不影响账号页、导出和仓库的单选入口。"""
+        initial = initial if Path(initial).is_dir() else ROOT
+        selected = self._window.create_file_dialog(
+            webview.FileDialog.FOLDER, directory=str(initial), allow_multiple=True)
+        return [Path(path) for path in selected] if selected else []
 
-    def scan_and_merge(self):
+    def _pick_gemini_file(self):
+        initial = SRC_ROOT if SRC_ROOT.is_dir() else ROOT
+        selected = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, directory=str(initial), allow_multiple=False,
+            file_types=('Takeout (*.json;*.zip)',))
+        return Path(selected[0]) if selected else None
+
+    def scan_and_merge(self, account_id=''):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('import', self._scan_and_merge, (account_id,), {'account_id': account_id})
+
+    def _scan_and_merge(self, account_id=''):
         chosen = self._pick_dir(SRC_ROOT)    # 弹框=第一动作,锁外零副作用(§5.9 / D0-Q2)
         if chosen is None:
-            return {"cancelled": True}       # 取消=什么都不做(D1b-2 契约,整树快照为证)
+            return {"cancelled": True}       # 归档/附件/备份不变；外层仅记取消摘要。
         with self._lock:
             try:
-                src_dirs = core.find_backup_folders(chosen)
-                if not src_dirs and core._is_backup_dir(chosen):
-                    # D1b-2 补丁(Stone 批 2026-07-10):所选目录自身就是叶子备份夹时当单份
-                    # 处理——find_backup_folders 只遍历子/孙目录,从不判入参自身(core.py:474)。
-                    # ★ 判定必须调 core._is_backup_dir(单文件 + GPT 分片两布局,core.py:468),
-                    #   不许自写「conversations.json 存在」检查——GPT 备份是分片,会漏。
-                    src_dirs = [chosen]
+                import catalog
+                catalog.account(self._library(), account_id)
+                if any(b.running for b in self._backup_batches):
+                    return {"error_code": "downloadBusy"}
+                import import_plan
+                src_dirs = import_plan.find_folders(chosen)
                 if not src_dirs:
                     return {"error_code": "noSourceDir", "detail": str(chosen)}
-                stats = Counter()
-                batches = []
-                for d in src_dirs:
-                    batches.append((d.name, core.load_backup_folder(d, stats)))
-                unknown = core.unknown_blocks(stats)
-                if unknown:   # §5.3 硬停止:不写任何文件(detail=块类型清单,数据不译)
-                    return {"error_code": "unknownBlocks",
-                            "detail": ", ".join(f"{k}×{v}" for k, v in sorted(unknown.items()))}
+                pending = backup_download.find_batches(src_dirs, LIBRARY / 'download-state')
+                self._replace_import_rules(src_dirs)
+                if pending:
+                    for batch in pending:
+                        batch.account_id = account_id or ''
+                    self._backup_batches = pending
+                    return {"needs_download": True, **self._backup_view(0)}
+                return self._merge_backup_folders(src_dirs, account_id=account_id)
+            except (core.BackupValidationError, backup_download.DownloadError) as e:
+                return {"error_code": "invalidBackup", "detail": str(e)}
+            except Exception:
+                return {"error_code": "invalidBackup", "detail": "Cannot inspect backup files"}
 
+    def scan_new_claude_account(self, label):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('import', self._scan_new_claude_account, (label,), {'source': 'claude'})
+
+    def _scan_new_claude_account(self, label):
+        """Commit a new local account only together with its validated Claude import."""
+        chosen = self._pick_dir(SRC_ROOT)
+        if chosen is None:
+            return {'cancelled': True}
+        with self._lock:
+            try:
+                import catalog
+                if any(b.running for b in self._backup_batches):
+                    return {'error_code': 'downloadBusy'}
                 library = core.load_library(DATA_JSON)
-                merge_logs = []
-                for label, cleaned in batches:
-                    library, m = core.merge_into_library(cleaned, library)
-                    merge_logs.append((label, m))
-                writes = core.annotate_attachments(library)   # saved 字段齐全再落盘(D1b-1 接返回值)
-                n_attach = self._write_attachments(writes)
-                # ↑ 甲案(Stone 拍板):附件先落盘,data.json 后写——中途失败只留零现症孤儿,
-                #   下次扫描 if not exists 自愈;反序残留正是「saved 在库、文件缺失」的病
-                rotate_bak()                         # 先备份旧库,再覆盖
-                core.save_library(library, DATA_JSON)
-                core.append_changelog(CHANGELOG, merge_logs, len(library))
-                self._lib = library                  # 刷新缓存
-                return {
-                    "added": sum(m["added"] for _, m in merge_logs),
-                    "updated": sum(m["updated"] for _, m in merge_logs),
-                    "skipped": sum(m["skipped"] for _, m in merge_logs),
-                    "total": len(library),
-                    "attachments": n_attach,   # 加性字段:前端忽略,供自动化检查/报告消费
-                }
-            except Exception as e:   # 透传通道:统一外框;core.py:465 中文 message 经 detail 透出
-                return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
+                if any(a['source'] == 'claude' and a['label'] == str(label).strip()
+                       for a in catalog.registry(library).get('accounts', [])):
+                    raise core.BackupValidationError('Account label already exists')
+                _, draft = catalog.create_account(library, 'claude', label)
+                src_dirs = core.find_backup_folders(chosen)
+                if not src_dirs:
+                    return {'error_code': 'noSourceDir', 'detail': str(chosen)}
+                pending = backup_download.find_batches(src_dirs, LIBRARY / 'download-state')
+                self._replace_import_rules(src_dirs)
+                if pending:
+                    for batch in pending:
+                        batch.account_id = draft['id']
+                        batch.new_account = draft
+                    self._backup_batches = pending
+                    return {'needs_download': True, **self._backup_view(0)}
+                return self._merge_backup_folders(src_dirs, account_id=draft['id'], new_account=draft)
+            except (core.BackupValidationError, backup_download.DownloadError) as e:
+                return {'error_code': 'invalidBackup', 'detail': str(e)}
+            except Exception:
+                return {'error_code': 'invalidBackup', 'detail': 'Cannot inspect backup files'}
 
-    # ★ 写盘段复制自 core.py:644-648(D1b-1 取证 G2)。
-    #   为什么复制不提取:宪法「加不改」的两条例外不含「新增 helper」——
-    #   在 core.py 里抽 helper 是 core diff,不允许。提取不了,只能复制。
-    #   ⚠️ 真相源在 core.py:644-648,改那边必须同步改这边,两份代码从此可能分叉。
-    #   与原文唯一差异:mkdir 加 parents=True(扫描可能先于 md\ 存在;export 侧已先建 md_dir)。
-    # ★ writes 是全量(当前 121 项),本方法只写磁盘上缺失的(当前 9 个)。
-    #   「返回全量、按需落盘」是 app.py 侧策略,不是 core 的语义——
-    #   看到全量项只写了少数不是漏写。(铁律 15:谁在吃这个副产品?)
-    #   只写缺失、不比内容:全量覆写会 touch 全部文件的 mtime,废掉「md/** 零变」验收基线。
-    # ★ export_md 内部仍会再算一遍 annotate_attachments 并再写一遍(core.py:632)。
-    #   附件因此写两次,幂等无害。停止它需要改 core.py——「加不改」两条例外都不沾。
-    #   这不是 bug,别去「优化」它。
+    def scan_import(self, options=None):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('import', self._scan_import, (options,), options)
+
+    def _scan_import(self, options=None):
+        """Precise source/account import, or inspect a batch before choosing its targets."""
+        import catalog
+        import import_plan
+        import import_engine
+        import secrets
+        opts = options if isinstance(options, dict) else {}
+        source = opts.get('source') or ''
+        if source:
+            chosen = (self._pick_gemini_file() if source == 'gemini' and opts.get('input_kind') == 'file'
+                      else self._pick_dir(SRC_ROOT))
+            selected = [chosen] if chosen is not None else []
+        else:
+            selected = self._pick_dirs(SRC_ROOT)
+        if not selected:
+            return {'cancelled': True}
+        if source == 'gemini' and selected[0].suffix.lower() == '.zip' and selected[0].is_file():
+            return {'error_code': 'geminiExtractZip'}
+        with self._lock:
+            try:
+                if any(b.running for b in self._backup_batches):
+                    return {'error_code': 'downloadBusy'}
+                if source and source not in core.SOURCE_LABEL_MD:
+                    raise core.BackupValidationError('Unsupported platform')
+                if source == 'gemini':
+                    import gemini_import
+                    root = selected[0]
+                    if root.is_symlink() or root.is_junction():
+                        raise core.BackupValidationError('Linked backup input refused')
+                    folders = gemini_import.candidates(root)
+                    if len(folders) > 1:
+                        return {'error_code': 'geminiMultipleInputs'}
+                    if not folders:
+                        return {'error_code': 'importPlatformMismatch'}
+                else:
+                    folders = import_plan.find_selected_folders(selected)
+                if not folders:
+                    return {'error_code': 'noSourceDir', 'detail': ', '.join(str(path) for path in selected)}
+                pending = backup_download.find_batches(folders, LIBRARY / 'download-state')
+                session = self._replace_import_rules(folders)
+                rule_snapshot = session.snapshot
+                rows = import_plan.inspect(folders, pending, rule_snapshot)
+                session.verify()
+                if source and any(r['source'] != source for r in rows):
+                    return {'error_code': 'importPlatformMismatch'}
+                plan = dict(token=secrets.token_hex(16), rows=rows, pending=pending,
+                            rule_snapshot=rule_snapshot)
+                if source:
+                    choice = {'new_label': opts['new_label']} if 'new_label' in opts else {'account_id': opts.get('account_id', '')}
+                    choices = [dict(choice, key=r['key']) for r in rows]
+                    return self._start_import_plan(plan, choices, True)
+                self._import_plan = plan
+                return {'needs_accounts': True, 'token': plan['token'],
+                        'folders': [{k: r[k] for k in ('key', 'name', 'source', 'duplicate_names', 'different_copy') if k in r} for r in rows]}
+            except (core.BackupValidationError, backup_download.DownloadError) as e:
+                import compat_reports
+                compat_reports.event('failed',e,'INPUT_INVALID','preflight')
+                return {'error_code': 'invalidBackup', 'detail': str(e)}
+            except Exception as e:
+                return {'error_code': 'invalidBackup', 'detail': f'{type(e).__name__}: {e}'}
+
+    def commit_import_plan(self, token, choices, shared_confirmed=False):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('import', self._commit_import_plan, (token, choices, shared_confirmed), None)
+
+    def _commit_import_plan(self, token, choices, shared_confirmed=False):
+        with self._lock:
+            try:
+                if any(b.running for b in self._backup_batches):
+                    return {'error_code': 'downloadBusy'}
+                plan = self._import_plan
+                if plan is None or not isinstance(token, str) or token != plan['token']:
+                    raise core.BackupValidationError('Import selection expired; choose the backup again')
+                result = self._start_import_plan(plan, choices, shared_confirmed is True)
+                if not result.get('error_code'):
+                    self._import_plan = None
+                return result
+            except Exception as e:
+                import compat_reports
+                compat_reports.event('failed',e,'INPUT_INVALID','preflight')
+                return {'error_code': 'invalidBackup', 'detail': str(e)}
+
+    def _start_import_plan(self, plan, choices, shared_confirmed):
+        import import_plan
+        import sidebar
+        session = self._ensure_import_rules()
+        if plan.get('rule_snapshot') is not None and plan['rule_snapshot'].digest != session.snapshot.digest:
+            raise core.BackupValidationError('RULE_CHANGED')
+        session.verify()
+        library = core.load_library(DATA_JSON)
+        state = sidebar.load(DATA_JSON.parent / 'sidebar.json', library)
+        import compat_reports
+        compat_reports.event('stage','preflight')
+        try:targets = import_plan.targets(library, plan['rows'], choices, state, shared_confirmed)
+        except core.BackupValidationError:
+            compat_reports.event('problem','ACCOUNT_CONFLICT','preflight');raise
+        expected = {str(r['folder'].resolve()): r['source'] for r in plan['rows']}
+        folders = [r['folder'] for r in plan['rows']]
+        if plan['pending']:
+            selections = {}
+            for batch in plan['pending']:
+                batch.import_key = str(batch.manifest.parent.resolve())
+                batch.import_targets = targets
+                batch.import_sources = expected
+                batch.import_folders = folders
+                batch.import_selections = selections
+                batch.rule_snapshot = plan.get('rule_snapshot')
+            self._backup_batches = plan['pending']
+            return {'needs_download': True, **self._backup_view(0)}
+        result = self._merge_backup_folders(folders, targets=targets, expected_sources=expected,
+                                          rule_snapshot=plan.get('rule_snapshot'), copy_checks=plan['rows'])
+        if not result.get('error_code'):
+            result['duplicate_backups'] = sum(len(r.get('duplicate_names', [])) for r in plan['rows'])
+        return result
+
+    def _backup_batch(self, index):
+        if type(index) is not int or not 0 <= index < len(self._backup_batches):
+            raise backup_download.DownloadError('invalidSelection')
+        return self._backup_batches[index]
+
+    def _backup_view(self, index):
+        batch = self._backup_batch(index)
+        return {'selected': index, 'batch': batch.view(),
+                'choices': [{'name': b.manifest.name, 'folder': str(b.manifest.parent),
+                             'created_at': b.created_at} for b in self._backup_batches]}
+
+    def _backup_error(self, exc):
+        code = str(exc) if isinstance(exc, backup_download.DownloadError) else 'localError'
+        return {'error_code': 'backupDownload', 'detail': code}
+
+    def backup_select(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            with self._lock:
+                try:
+                    if any(b.running for b in self._backup_batches):
+                        raise backup_download.DownloadError('busy')
+                    return self._backup_view(index)
+                except Exception as e:
+                    return self._backup_error(e)
+
+    def backup_choose_target(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                batch = self._backup_batch(index)
+                chosen = self._pick_dir(batch.target)
+                if chosen is None:
+                    return {'cancelled': True}
+                with self._lock:
+                    batch.choose_target(chosen)
+                    return self._backup_view(index)
+            except Exception as e:
+                return self._backup_error(e)
+
+    def backup_open_folder(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                folder = self._backup_batch(index).target
+                if not folder.is_dir():
+                    raise backup_download.DownloadError('invalidFolder')
+                os.startfile(str(folder))
+                return {'ok': True}
+            except Exception as e:
+                return self._backup_error(e)
+
+    def backup_start(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            with self._lock:
+                try:
+                    batch = self._backup_batch(index)
+                    if any(b.running for b in self._backup_batches):
+                        raise backup_download.DownloadError('busy')
+                    if batch.start():
+                        try:
+                            threading.Thread(target=batch.run, daemon=True).start()
+                        except Exception:
+                            batch.running = False
+                            raise backup_download.DownloadError('localError') from None
+                    return self._backup_view(index)
+                except Exception as e:
+                    return self._backup_error(e)
+
+    def backup_poll(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                return self._backup_view(index)
+            except Exception as e:
+                return self._backup_error(e)
+
+    def backup_refresh(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            with self._lock:
+                try:
+                    self._backup_batch(index).refresh()
+                    return self._backup_view(index)
+                except Exception as e:
+                    return self._backup_error(e)
+
+    def backup_stop(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                self._backup_batch(index).cancel()
+                return {'ok': True}
+            except Exception as e:
+                return self._backup_error(e)
+
+    def backup_check_and_import(self, index):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('import', self._backup_check_and_import, (index,), None)
+
+    def _backup_check_and_import(self, index):
+        with self._lock:
+            try:
+                batch = self._backup_batch(index)
+                if batch.running:
+                    raise backup_download.DownloadError('busy')
+                if hasattr(batch, 'import_targets'):
+                    if any(b.running for b in self._backup_batches):
+                        raise backup_download.DownloadError('busy')
+                    # A click on Import explicitly chooses this manifest. Other manifests
+                    # in its folder are alternatives, never additional shards or accounts.
+                    batch.import_selections[batch.import_key] = batch
+                    groups = {}
+                    for i, item in enumerate(self._backup_batches):
+                        groups.setdefault(item.import_key, []).append((i, item))
+                    active = []
+                    for key, alternatives in groups.items():
+                        item = batch.import_selections.get(key)
+                        if item is None:
+                            if len(alternatives) > 1:
+                                return {'needs_download': True, **self._backup_view(alternatives[0][0])}
+                            item = alternatives[0][1]
+                        active.append(item)
+                    for item in active:
+                        i = self._backup_batches.index(item)
+                        item.check_manifest()
+                        if not item.refresh()['complete']:
+                            return {'needs_download': True, **self._backup_view(i)}
+                    moved = {b.import_key: b for b in active}
+                    folders, targets, sources, manifests = [], {}, {}, {}
+                    for original in batch.import_folders:
+                        key = str(original.resolve())
+                        item = moved.get(key)
+                        folder = item.target if item else original
+                        effective = str(folder.resolve())
+                        if effective in targets:
+                            raise core.BackupValidationError('Import targets share the same backup folder')
+                        folders.append(folder)
+                        targets[effective] = batch.import_targets[key]
+                        sources[effective] = batch.import_sources[key]
+                        if item:
+                            manifests[folder] = item.check_manifest()
+                    if self._rule_session is not None:
+                        remap = {str(original.resolve()): (moved[str(original.resolve())].target
+                                 if str(original.resolve()) in moved else original) for original in batch.import_folders}
+                        selected_inputs={key:set(core._manifest_files(item.manifest))|{item.manifest.name}
+                                         for key,item in moved.items()}
+                        self._rule_session.verify(remap=remap, additions=tuple(moved),selections=selected_inputs)
+                        self._rule_session.bind(folders)
+                    return self._merge_backup_folders(folders, manifests, targets=targets, expected_sources=sources,
+                                                      rule_snapshot=getattr(batch, 'rule_snapshot', None))
+                manifest = batch.check_manifest()
+                if not batch.refresh()['complete']:
+                    return {'needs_download': True, **self._backup_view(index)}
+                if self._rule_session is not None:
+                    self._rule_session.verify(remap={str(batch.manifest.parent.resolve()): batch.target},
+                                              additions=(str(batch.manifest.parent.resolve()),),
+                                              selections={str(batch.manifest.parent.resolve()):
+                                                  set(core._manifest_files(batch.manifest))|{batch.manifest.name}})
+                    self._rule_session.bind([batch.target])
+                # Explicit manifest selection imports this batch only, not sibling exports.
+                return self._merge_backup_folders([batch.target], {batch.target: manifest},
+                                                 account_id=getattr(batch, 'account_id', ''),
+                                                 new_account=getattr(batch, 'new_account', None))
+            except Exception as e:
+                return self._backup_error(e)
+
+    def _merge_backup_folders(self, src_dirs, manifests=None, account_id='', new_account=None,
+                              targets=None, expected_sources=None, rule_snapshot=None, copy_checks=None):
+        import catalog
+        import import_engine
+        import compat_reports as reports_observer
+        owns_session = self._rule_session is None
+        try:
+            reports_observer.event('start_scan',src_dirs)
+            session = self._ensure_import_rules()
+            if rule_snapshot is not None and rule_snapshot.digest != session.snapshot.digest:
+                raise core.BackupValidationError('RULE_CHANGED')
+            rule_snapshot = session.snapshot
+            if not session.sources:
+                session.bind(src_dirs)
+            session.verify(src_dirs)
+            stats = Counter()
+            batches = []
+            reports = []
+            supplements = []
+            for d in src_dirs:
+                folder_stats = Counter()
+                batches.append((d.name, import_engine.load_conversations(
+                    d, folder_stats, (manifests or {}).get(d), rule_snapshot)))
+                reports.append(core.import_report(d, folder_stats))
+                stats.update(folder_stats)
+                supplements.append(import_engine.load_supplements(d, (manifests or {}).get(d), rule_snapshot))
+                if expected_sources:
+                    expected = expected_sources[str(d.resolve())]
+                    if (any(c.get('source') != expected for c in batches[-1][1])
+                            or (expected != 'claude' and (supplements[-1]['projects'] or supplements[-1]['memories']))):
+                        return {'error_code': 'importPlatformMismatch'}
+            unknown = core.unknown_blocks(stats)
+            if unknown:   # §5.3 硬停止:不写任何文件(detail=块类型清单,数据不译)
+                reports_observer.event('problem','UNKNOWN_CONTENT','preflight')
+                return {"error_code": "unknownBlocks",
+                        "detail": ", ".join(f"{k}×{v}" for k, v in sorted(unknown.items()))}
+
+            session.verify()
+            reports_observer.event('stage','preflight')
+            library = core.load_library(DATA_JSON)
+            if ATTACH_DIR is not None:
+                library.attachments_dir = Path(ATTACH_DIR)
+            if targets:
+                drafts = {t['new_account']['id']: t['new_account'] for t in targets.values() if t.get('new_account')}
+                if drafts:
+                    import import_plan
+                    import sidebar
+                    display = sidebar.load(DATA_JSON.parent / 'sidebar.json', library)
+                    for draft in drafts.values():
+                        if not any(a['id'] == draft['id'] for a in catalog.registry(library).get('accounts', [])):
+                            if any(draft['label'] in (a['label'], a['original']) for a in import_plan.display_accounts(library, draft['source'], display)):
+                                raise core.BackupValidationError('Account name changed while waiting; choose the target again')
+                    library = catalog.clone(library)
+                    for draft in drafts.values():
+                        if not any(a['id'] == draft['id'] for a in library.catalog['accounts']):
+                            library.catalog['accounts'].append(dict(draft))
+            if new_account is not None:
+                if not any(cleaned or getattr(cleaned,'records',[]) for _, cleaned in batches) and not any(s['projects'] or s['memories'] for s in supplements):
+                    raise core.BackupValidationError('No Claude records to import')
+                library = catalog.clone(library)
+                if not any(a['id'] == new_account['id'] for a in library.catalog['accounts']):
+                    library.catalog['accounts'].append(dict(new_account))
+            merge_logs = []
+            supplement_counts = {k: dict(added=0, updated=0, skipped=0) for k in ('projects', 'documents', 'memories')}
+            aid = account_id or ''
+            # Claude's sidebar tab is a reimport target only for Claude records.
+            # An independently detected Grok batch must never inherit that tab.
+            if not targets and aid and new_account is None and any(cleaned for _, cleaned in batches) and all(
+                    c.get('source') == 'grok' for _, cleaned in batches for c in cleaned):
+                if catalog.account(library, aid)['source'] == 'claude':
+                    aid = ''
+            for d, (label, cleaned), supplement in zip(src_dirs, batches, supplements):
+                if targets:
+                    target = targets[str(d.resolve())]
+                    aid = target['account_id']
+                    if target.get('new_account') and not cleaned and not getattr(cleaned,'records',[]) and not (supplement['projects'] or supplement['memories']):
+                        raise core.BackupValidationError('No records for the new account')
+                for c in cleaned:
+                    catalog.account(library, aid, c.get('source') or 'claude')
+                    if aid:
+                        c['account_id'] = aid
+                library, m = core.merge_into_library(cleaned, library,account_id=aid)
+                merge_logs.append((label, m))
+                if supplement['projects'] or supplement['memories']:
+                    if any(c.get('source') != 'claude' for c in cleaned):
+                        raise core.BackupValidationError('Claude supplements in another platform export')
+                    catalog.account(library, aid, 'claude')
+                    library, counts = catalog.merge_supplements(library, supplement, aid)
+                    for kind, values in counts.items():
+                        for key, value in values.items():
+                            supplement_counts[kind][key] += value
+            if getattr(library, 'catalog', {}):
+                catalog.validate(library)
+            # All rejection checks precede attachments, backup rotation, and archive writes.
+            core.assert_library_privacy(library)
+            writes = core.annotate_attachments(library)   # saved 字段齐全再落盘(D1b-1 接返回值)
+            core.preflight_save(library,DATA_JSON)
+            for _, cleaned in batches:
+                writes.update(getattr(cleaned, 'asset_writes', None) or {})
+            # Include duplicate aliases bound during inspection. A discarded copy
+            # changing during the account dialog or merge invalidates the decision.
+            session.verify()
+            if copy_checks:
+                import import_plan
+                import_plan.verify_copies(copy_checks, rule_snapshot)
+                session.verify()
+            core.validate_attachment_targets(writes,ATTACH_DIR)
+            n_attach = self._write_attachments(writes)
+            # ↑ 甲案(Stone 拍板):附件先落盘,data.json 后写——中途失败只留零现症孤儿,
+            #   下次扫描 if not exists 自愈;反序残留正是「saved 在库、文件缺失」的病
+            reports_observer.event('before_primary',DATA_JSON,bool(getattr(library,'catalog',{})))
+            core.save_library(library, DATA_JSON, reason='import', attachments_dir=ATTACH_DIR)
+            reports_observer.event('primary_committed')
+            self._lib = library                  # Commit succeeded: publish before ancillary logging.
+            changelog_warning = ''
+            try:
+                core.append_changelog(CHANGELOG, merge_logs, len(library))
+            except Exception as e:
+                # The archive is already committed; a log failure must not report import failure.
+                changelog_warning = f'{type(e).__name__}: {e}'
+            known_projects = {catalog.identity('projects', p) for p in catalog.registry(library).get('projects', [])}
+            return {
+                "added": sum(m["added"] for _, m in merge_logs),
+                "updated": sum(m["updated"] for _, m in merge_logs),
+                "skipped": sum(m["skipped"] for _, m in merge_logs),
+                "total": len(library),
+                "attachments": n_attach,   # 本次新写入/更新的附件文件数（全平台通用）
+                "ignored_blocks": core.ignored_blocks(stats),
+                "import_report": reports,
+                "supplements": supplement_counts,
+                "unmatched_projects": sum(bool(c.get('project_uuid') and catalog.identity('projects', dict(c, uuid=c['project_uuid'])) not in known_projects) for c in library),
+                "unmatched_memories": sum(m['orphan'] for m in catalog.overview(library)['memories']),
+                "account_id": aid if not targets or len(targets) == 1 else '',
+                "changelog_warning": changelog_warning,
+            }
+        except core.BackupValidationError as e:
+            reports_observer.event('failed',e)
+            return {"error_code": "invalidBackup", "detail": str(e)}
+        except Exception as e:   # 透传通道:统一外框;core.py:465 中文 message 经 detail 透出
+            reports_observer.event('failed',e,'COMMIT_FAILED')
+            return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
+        finally:
+            if owns_session:
+                self._release_import_rules()
+
     def _write_attachments(self, writes):
-        """扫描侧附件落盘(D1b-1):只写磁盘缺失项,返回实际写入数。
-        失败硬停止:异常上抛给 scan_and_merge 统一外框,不吞、不重试、不回滚已写文件——
-        文件名确定性保证下次扫描 if not exists 跳过,自然一致。"""
+        """Materialize stable attachment content before committing its archive reference."""
         n = 0
-        if writes:
-            ATTACH_DIR.mkdir(parents=True, exist_ok=True)
-            for fname, text in writes.items():
-                if not (ATTACH_DIR / fname).exists():
-                    (ATTACH_DIR / fname).write_text(text, encoding="utf-8")
-                    n += 1
+        import compat_reports
+        compat_reports.event('begin_commit')
+        for fname, text in writes.items():
+            path = ATTACH_DIR / fname
+            data = text if isinstance(text, bytes) else text.encode("utf-8")
+            if not path.is_file() or path.read_bytes() != data:
+                compat_reports.event('before_artifact',path)
+                core.atomic_write(path, data)
+                n += 1
         return n
 
     # v0.9 批D:导出粒度白名单(Stone 拍板:甲后端筛——前端只传意图,子集由后端从
     # 真相源自筛,「整篇对话切」的雷 2 前提由结构保证,信任边界最小)。
     # by-source(全库按平台分夹)已剥净(Stone 2026-07-12 更正:与范围选择重复)。
-    EXPORT_SCOPES = {"all", "source", "year", "month"}
+    EXPORT_SCOPES = {"all", "source", "year", "month", "account", "selected"}
 
     def _export_subset(self, lib, opts):
         r"""按意图参数筛整篇子集(单集合)。
@@ -390,113 +1626,583 @@ class Api:
         scope = opts.get("scope") or "all"
         if scope == "all":
             return lib
+        if scope == 'selected':
+            import catalog
+            ids = set(opts.get('ids') or [])
+            pids = set(opts.get('project_ids') or [])
+            mids = set(opts.get('memory_ids') or [])
+            cat = catalog.overview(lib)
+            if not ids <= {core.conversation_id(c) for c in lib} or not pids <= {p['id'] for p in cat['projects']} or not mids <= {m['id'] for m in cat['memories']}:
+                raise core.BackupValidationError('Invalid export selection')
+            return [c for c in lib if core.conversation_id(c) in ids or catalog.project_for(lib, c) in pids]
         src = str(opts.get("src") or "")
         sub = [c for c in lib if (c.get("source") or "claude") == src]
+        if scope == 'account':
+            return [c for c in sub if (c.get('account_id') or '') == (opts.get('account_id') or '')]
         if scope == "source":
             return sub
         if scope == "year":
             y = str(opts.get("year") or "")
             if y == "__unknown__":
-                return [c for c in sub if not (c.get("created_at") or "")]
-            return [c for c in sub if (c.get("created_at") or "").startswith(y + "-")]
+                return [c for c in sub if not core.calendar_date(c)]
+            return [c for c in sub if core.calendar_date(c).startswith(y + "-")]
         ym = str(opts.get("ym") or "")   # scope == "month"(白名单已保证)
         if ym == "__unknown__":
-            return [c for c in sub if not (c.get("created_at") or "")]
-        return [c for c in sub if (c.get("created_at") or "").startswith(ym)]
+            return [c for c in sub if not core.calendar_date(c)]
+        return [c for c in sub if core.calendar_date(c).startswith(ym + "-")]
 
-    @staticmethod
-    def _ym_dirname(ym):
-        """'2026-06' → '2026.06'(Stone 形式修正:目录名用时间语义);未知哨兵 → 'unknown'。"""
-        return "unknown" if ym == "__unknown__" else ym.replace("-", ".")
+    def _export_selection(self, lib, opts=None, ids=None, flat=False):
+        import catalog
+        if flat:
+            if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids):
+                return {'error_code': 'exportScopeEmpty'}
+            selected = set(ids)
+            if not selected <= {core.conversation_id(c) for c in lib}:
+                return {'error_code': 'exportSelectionMissing'}
+            conversations=[c for c in lib if core.conversation_id(c) in selected]
+            if any(c.get('source')=='gemini' for c in lib):
+                import gemini_store
+                return gemini_store.export_view(lib,conversations,getattr(lib,'catalog',{}),dict(scope='selected'))
+            return core.archive_copy(lib,conversations,read_only=True)
+        opts = opts if isinstance(opts, dict) else {}
+        if (opts.get('scope') or 'all') not in self.EXPORT_SCOPES:
+            return {'error_code': 'internal', 'detail': 'bad scope'}
+        if not lib and not catalog.registry(lib):
+            return {'error_code': 'emptyLibrary'}
+        subset = catalog.subset(lib, self._export_subset(lib, opts), opts)
+        cat = catalog.registry(subset)
+        if not subset and not cat.get('projects') and not cat.get('memories'):
+            return {'error_code': 'exportScopeEmpty'}
+        return subset
 
-    def _export_named_target(self, chosen, name):
-        """语义名原子新建(name / name-2 / … / name-99;雷 1 中和与丁案同机制:
-        创建原子性保证目录空,unlink 删除集恒 ∅)。全被占 → None(exportDirExhausted)。"""
-        for i in range(1, 100):
-            cand = Path(chosen) / (name if i == 1 else f"{name}-{i}")
+    def _export_preview_result(self, subset, flat=False):
+        import hashlib
+        import obsidian_export
+        files, counts = obsidian_export.plan(subset, keep_thinking=True, flat=flat)
+        digest = hashlib.sha256()
+        for name in sorted(files, key=str):
+            for value in (str(name).encode('utf-8'), files[name]):
+                value = value.encode('utf-8') if isinstance(value, str) else value
+                digest.update(len(value).to_bytes(8, 'big'))
+                digest.update(value)
+        rows = list(subset)
+        if not flat:
+            cat = getattr(subset, 'catalog', {})
+            rows += cat.get('projects', []) + cat.get('memories', [])
+        result = {key: counts.get(key, 0) for key in
+                  ('conversations', 'attachment_notes', 'attachments', 'projects', 'documents', 'memories', 'indexes', 'md')}
+        result.update(platforms=len({r.get('source') or 'claude' for r in rows}),
+                      accounts=len({r['account_id'] for r in rows if r.get('account_id')}),
+                      fingerprint=digest.hexdigest())
+        return result
+
+    def preview_export(self, opts=None):
+        """Read the exact export plan without a picker, writes or operation records."""
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._preview_export(opts=opts)
+
+    def preview_project_export(self, ids):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._preview_export(ids=ids, flat=True)
+
+    def _preview_export(self, opts=None, ids=None, flat=False):
+        with self._lock:
             try:
-                cand.mkdir(parents=True, exist_ok=False)
-                return cand
-            except FileExistsError:
-                continue
-        return None
+                subset = self._export_selection(self._library(), opts=opts, ids=ids, flat=flat)
+                if isinstance(subset, dict):
+                    return subset
+                return self._export_preview_result(subset, flat=flat)
+            except Exception as error:
+                return {'error_code': 'internal', 'detail': f'{type(error).__name__}: {error}'}
+
+    def _export_preview_matches(self, subset, expected, flat=False):
+        return expected is None or (isinstance(expected, str) and
+            self._export_preview_result(subset, flat=flat)['fingerprint'] == expected)
 
     def export_md(self, opts=None):
-        r"""导出编排(v0.9 批D)。opts=None/{} 兼容旧调用 = 完整导出(Z 回归)。
-        雷 1 中和:core.export_md 恒喂原子新建空目录——非 all 走 _export_named_target
-        语义命名,结构上触不到「MD_DIR 原样」分支(正典 md 只许全量镜像)。雷 2 中和:
-        子集恒整篇(本类 _export_subset 结构保证),annotate 重算 saved 与全量逐字节一致(d7)。
-        §5.9 顺序:空库守卫 → 子集非空守卫 → _export_target(首个 mkdir 副作用)。
-        99 上限:一次导出一次 _export_target = 恰一个 md-N(d9 断言)。"""
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('export', self._export_md, (opts,), opts)
+
+    def _export_md(self, opts=None):
+        """All scopes select conversations; every snapshot shares the platform/month layout."""
+        import obsidian_export
         opts = opts if isinstance(opts, dict) else {}
-        scope = opts.get("scope") or "all"
-        if scope not in self.EXPORT_SCOPES:
-            return {"error_code": "internal", "detail": f"bad scope: {scope}"}
-        chosen = self._pick_dir(ROOT)        # 弹框=第一动作,锁外零副作用;初始 vault 根(C-2)
+        if (opts.get("scope") or "all") not in self.EXPORT_SCOPES:
+            return {"error_code": "internal", "detail": "bad scope"}
+        chosen = self._pick_dir(ROOT / "exports")
         if chosen is None:
             return {"cancelled": True}
         with self._lock:
             try:
-                lib = self._library()
-                if not lib:
-                    return {"error_code": "emptyLibrary"}
-                sub = self._export_subset(lib, opts)
-                if not sub:
-                    return {"error_code": "exportScopeEmpty"}
-                # ↓ §5.9:原子 mkdir 是首个不可逆副作用,排在空库+空子集双守卫之后。
-                # 产物形态(Stone 形式修正 2026-07-12):all = 现状 md 丁案(全量镜像用途);
-                # month = 单夹 `2026.06`;year = 母夹 `2026` + 月子夹 `01..12`;
-                # source = 母夹平台名 + 年月子夹 `2025.06`(推广口径,报备)。
-                # 分组恒按整篇对话(雷 2 前提);每子夹在刚原子新建的母夹内,天然空(雷 1)。
-                if scope == "all":
-                    target = self._export_target(chosen)
-                    if target is None:
-                        return {"error_code": "exportDirExhausted", "detail": str(chosen)}
-                    n_md, n_attach = core.export_md(sub, target, keep_thinking=True)
-                else:
-                    if scope == "month":
-                        base = self._ym_dirname(str(opts.get("ym") or ""))
-                        parts = [(None, sub)]
-                    elif scope == "year":
-                        y = str(opts.get("year") or "")
-                        base = "unknown" if y == "__unknown__" else y
-                        groups = {}
-                        for c in sub:
-                            # 子夹用年月全名 '2026.06'(Stone 二次更正:非 '06')
-                            ym = (c.get("created_at") or "")[:7] or "__unknown__"
-                            groups.setdefault(self._ym_dirname(ym), []).append(c)
-                        parts = [(m, groups[m]) for m in sorted(groups)]
-                    else:   # source
-                        base = str(opts.get("src") or "")
-                        groups = {}
-                        for c in sub:
-                            ym = (c.get("created_at") or "")[:7] or "__unknown__"
-                            groups.setdefault(self._ym_dirname(ym), []).append(c)
-                        parts = [(d, groups[d]) for d in sorted(groups)]
-                    target = self._export_named_target(chosen, base)
-                    if target is None:
-                        return {"error_code": "exportDirExhausted", "detail": str(chosen)}
-                    n_md = n_attach = 0
-                    for rel, g in parts:
-                        dest = target if rel is None else target / rel
-                        if rel is not None:
-                            dest.mkdir(exist_ok=True)   # 母夹刚原子新建,子夹天然空
-                        m, a = core.export_md(g, dest, keep_thinking=True)
-                        n_md += m
-                        n_attach += a
-                # path=真实目标(G1 第二消费点):statusbar {path} 不许报旧路径;前端读 r.path 零改动
-                return {"md": n_md, "attachments": n_attach, "path": str(target)}
+                sub = self._export_selection(self._library(), opts=opts)
+                if isinstance(sub, dict):
+                    return sub
+                if not self._export_preview_matches(sub, opts.get('preview_fingerprint')):
+                    return {'error_code': 'exportPreviewChanged'}
+                destination = ROOT / "exports" if Path(chosen).resolve() == ROOT.resolve() else chosen
+                return self._export_with_history(sub, destination)
             except Exception as e:
                 return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
 
+    def export_project_md(self, ids, preview_fingerprint=None):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            return self._operation_call('project_export', self._export_project_md, (ids, preview_fingerprint), None)
+
+    def _export_project_md(self, ids, preview_fingerprint=None):
+        """Export exactly the selected compound identities, with a flat conversation layout."""
+        import obsidian_export
+        if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids):
+            return {'error_code': 'exportScopeEmpty'}
+        chosen = self._pick_dir(ROOT / 'exports')
+        if chosen is None:
+            return {'cancelled': True}
+        with self._lock:
+            try:
+                subset = self._export_selection(self._library(), ids=ids, flat=True)
+                if isinstance(subset, dict):
+                    return subset
+                if not self._export_preview_matches(subset, preview_fingerprint, flat=True):
+                    return {'error_code': 'exportPreviewChanged'}
+                destination = ROOT / 'exports' if Path(chosen).resolve() == ROOT.resolve() else chosen
+                return self._export_with_history(subset, destination, flat=True)
+            except Exception as error:
+                return {'error_code': 'internal', 'detail': f'{type(error).__name__}: {error}'}
+
+    def _export_with_history(self, subset, destination, flat=False):
+        import obsidian_export
+        result = obsidian_export.export_snapshot(subset, destination, keep_thinking=True,
+                                                flat=flat, with_locations=True)
+        locations = result.pop('locations')
+        try:
+            import export_history
+            export_history.record(DATA_JSON.parent / 'export-history.json', result['path'], locations, flat=flat)
+        except Exception as error:
+            result['export_history_warning'] = f'{type(error).__name__}: {error}'
+        import uuid
+        token = uuid.uuid4().hex
+        self._export_results[token] = str(Path(result['path']).resolve())
+        if len(self._export_results) > 64:
+            del self._export_results[next(iter(self._export_results))]
+        result['export_token'] = token
+        return result
+
+    def get_export_locations(self, source, account_id=None):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            import export_history
+            with self._lock:
+                try:
+                    return {'locations': export_history.locations(DATA_JSON.parent / 'export-history.json', source, account_id)}
+                except Exception as error:
+                    return {'error_code': 'exportHistoryUnavailable', 'detail': f'{type(error).__name__}: {error}'}
+
+    def open_export_folder(self, source, account_id, record_id):
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            import export_history
+            with self._lock:
+                try:
+                    row = export_history.resolve(DATA_JSON.parent / 'export-history.json', source, account_id, record_id)
+                except export_history.LocationError as error:
+                    return {'error_code': error.code}
+                except Exception as error:
+                    return {'error_code': 'exportHistoryUnavailable', 'detail': f'{type(error).__name__}: {error}'}
+                return self._open_export_path(row['path'], row['shared'])
+
+    def open_export_result(self, token):
+        """Open only a successful output from this session, even if index saving failed."""
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            with self._lock:
+                path = self._export_results.get(token) if isinstance(token, str) else None
+                if path is None:
+                    return {'error_code': 'exportResultUnavailable'}
+                return self._open_export_path(path)
+
+    def _open_export_path(self, path, shared=False):
+        try:
+            if not Path(path).is_dir():
+                return {'error_code': 'exportLocationMissing', 'path': path}
+            os.startfile(path)
+            return dict(ok=True, path=path, shared=shared)
+        except Exception as error:
+            return {'error_code': 'exportFolderOpenFailed', 'path': path,
+                    'detail': f'{type(error).__name__}: {error}'}
+
     # ---- 界面设置(仅 theme/fontsize 白名单键;不碰数据 Api) ----
 
+    def get_backup_usage(self):
+        """Read physical bytes and logical history count without opening contents."""
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import backup_manager
+                rows, skipped = backup_manager._inventory(DATA_JSON)
+                return dict(count=len(rows), bytes=sum(row['bytes'] for row in rows),
+                            skipped=skipped, complete=skipped == 0)
+            except Exception:
+                return {'error_code': 'backupUsageUnavailable'}
+
+    def _backup_action(self, action, *args):
+        import backup_manager as backups
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                if action == 'status':
+                    return backups.status(DATA_JSON, *args)
+                if action == 'keep':
+                    self._backup_cleanup_preview = None
+                    backups.set_keep(DATA_JSON, *args)
+                    return {'ok': True}
+                if action == 'protect':
+                    self._backup_cleanup_preview = None
+                    backups.protect(DATA_JSON, *args)
+                    return {'ok': True}
+                if action == 'preview':
+                    import secrets
+                    plan = backups.preview(DATA_JSON, *args)
+                    token = secrets.token_hex(16)
+                    self._backup_cleanup_preview = (self._context_id, token, plan)
+                    return {k: plan[k] for k in ('count', 'bytes', 'skipped', 'candidates')} | {'token': token}
+                if action == 'confirm':
+                    cached = self._backup_cleanup_preview
+                    if cached is None or cached[0] != self._context_id or cached[1] != args[0]:
+                        return {'error_code': 'backupPreviewExpired'}
+                    self._backup_cleanup_preview = None
+                    return dict(ok=True, **backups.execute(DATA_JSON, cached[2]))
+                raise backups.BackupError('backupManagementUnavailable')
+            except Exception as error:
+                code = str(error) if isinstance(error, backups.BackupError) else ''
+                return {'error_code': code if code in ('backupPreviewExpired', 'backupManagementUnavailable') else 'backupManagementUnavailable'}
+
+    def get_backup_management(self, offset=0):
+        return self._backup_action('status', offset)
+
+    def get_history_details(self, digest):
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import backup_restore
+                return backup_restore.details(DATA_JSON, digest)
+            except Exception as error:
+                code = str(error)
+                return {'error_code': code if code in ('historyCompressedInvalid', 'historyDigestMismatch', 'historyChanged', 'historyFormatInvalid') else 'backupManagementUnavailable'}
+
+    def preview_history_conversion(self):
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import backup_history
+                import secrets
+                plan = backup_history.conversion_preview(DATA_JSON)
+                token = secrets.token_hex(16)
+                self._history_conversion_preview = (self._context_id, token, plan)
+                return {key: value for key, value in plan.items() if key != 'binding'} | {'token': token}
+            except Exception:
+                return {'error_code': 'backupManagementUnavailable'}
+
+    def start_history_preview(self, kind, include_legacy=False):
+        """Only capture a vault and start work here; content checks never hold the context lock."""
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            if kind not in ('conversion', 'cleanup') or type(include_legacy) is not bool:
+                return {'error_code': 'backupManagementUnavailable'}
+            if self._vault_busy():
+                return {'error_code': 'vaultBusy'}
+            import secrets
+            job = dict(token=secrets.token_hex(16), context=self._context_id, state='running',
+                       processed=0, total=0)
+            cancel = threading.Event()
+            guard = threading.Lock()
+            job['_cancel'], job['_guard'] = cancel, guard
+            self._history_preview_job = job
+            self._backup_cleanup_preview = None
+            self._history_conversion_preview = None
+            data = Path(DATA_JSON)
+            def progress(value):
+                with guard:
+                    job.update(value)
+            def run():
+                try:
+                    import backup_history
+                    import backup_manager as backups
+                    with self._lock:
+                        if kind == 'conversion':
+                            plan = backup_history.conversion_preview(data, cancel.is_set, progress)
+                        else:
+                            plan = backups.preview(data, include_legacy, cancel.is_set, progress)
+                    # The library lock is released before taking the context lock.
+                    with self._context_guard, guard:
+                        if cancel.is_set() or job['context'] != self._context_id or self._history_preview_job is not job:
+                            job['state'] = 'cancelled'
+                            return
+                        token = secrets.token_hex(16)
+                        cached = (job['context'], token, plan)
+                        if kind == 'conversion':
+                            self._history_conversion_preview = cached
+                            result = {k: v for k, v in plan.items() if k != 'binding'}
+                        else:
+                            self._backup_cleanup_preview = cached
+                            result = {k: plan[k] for k in ('count', 'bytes', 'skipped', 'candidates')}
+                        job.update(state='complete', result=dict(result, token=token))
+                except Exception:
+                    with guard:
+                        job['state'] = 'cancelled' if cancel.is_set() else 'failed'
+                        if not cancel.is_set():
+                            job['error_code'] = 'backupManagementUnavailable'
+            try:
+                threading.Thread(target=run, daemon=True).start()
+            except Exception:
+                job['state'] = 'failed'
+                return {'error_code': 'backupManagementUnavailable'}
+            return dict(token=job['token'], state='running')
+
+    def get_history_preview(self, token):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            job = self._history_preview_job
+            if job is None or job['token'] != token or job['context'] != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            with job['_guard']:
+                return {key: value for key, value in job.items() if not key.startswith('_')}
+
+    def cancel_history_preview(self, token):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            job = self._history_preview_job
+            if job is None or job['token'] != token or job['context'] != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            job['_cancel'].set()
+            with job['_guard']:
+                if job['state'] == 'complete':
+                    job.pop('result', None)
+                    job['state'] = 'cancelled'
+                    self._backup_cleanup_preview = None
+                    self._history_conversion_preview = None
+            return {'ok': True}
+
+    def confirm_history_conversion(self, token):
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            cached = self._history_conversion_preview
+            self._history_conversion_preview = None
+            if cached is None or cached[0] != self._context_id or cached[1] != token:
+                return {'error_code': 'backupPreviewExpired'}
+            try:
+                import backup_history
+                import secrets
+                job = dict(token=secrets.token_hex(16), context=self._context_id, state='running',
+                           processed=0, total=cached[2]['count'], converted=0, skipped=0)
+                cancel = threading.Event()
+                job['_cancel'] = cancel
+                self._history_conversion_job = job
+                data = Path(DATA_JSON)
+                def progress(value):
+                    job.update(value)
+                def run():
+                    try:
+                        with self._lock:
+                            result = backup_history.conversion_execute(data, cached[2], cancel.is_set, progress)
+                        job['result'] = dict(ok=True, **result)
+                        job['state'] = 'complete'
+                    except Exception as error:
+                        job['error_code'] = 'backupPreviewExpired' if str(error) == 'backupPreviewExpired' else 'backupManagementUnavailable'
+                        job['state'] = 'failed'
+                threading.Thread(target=run, daemon=True).start()
+                return dict(ok=True, token=job['token'], state='running')
+            except Exception as error:
+                return {'error_code': 'backupPreviewExpired' if str(error) == 'backupPreviewExpired' else 'backupManagementUnavailable'}
+
+    def get_history_conversion(self, token):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            job = self._history_conversion_job
+            if job is None or job['token'] != token or job['context'] != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            return {key: value for key, value in job.items() if key != '_cancel'}
+
+    def cancel_history_conversion(self, token):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            job = self._history_conversion_job
+            if job is None or job['token'] != token or job['context'] != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            job['_cancel'].set()
+            return {'ok': True}
+
+    def preview_history_restore(self, digest):
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                import backup_restore
+                import secrets
+                plan, _ = backup_restore.preview(DATA_JSON, digest)
+                token = secrets.token_hex(16)
+                self._history_restore_preview = (self._context_id, token, digest, plan)
+                return {key: value for key, value in plan.items() if key != 'binding'} | {'token': token}
+            except Exception:
+                return {'error_code': 'backupManagementUnavailable'}
+
+    def confirm_history_restore(self, token, name):
+        with self._context_guard, self._lock:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            cached = self._history_restore_preview
+            self._history_restore_preview = None
+            if cached is None or cached[0] != self._context_id or cached[1] != token:
+                return {'error_code': 'backupPreviewExpired'}
+            parent = self._pick_dir('选择新仓库的父文件夹 / Choose parent folder for new vault')
+            if parent is None:
+                return {'cancelled': True}
+            try:
+                import backup_restore
+                result = backup_restore.restore(DATA_JSON, cached[2], cached[3], parent, name, self._registry())
+                if result.get('ok'):
+                    self._restored_history_vaults.add(result['vault']['id'])
+                return result
+            except Exception as error:
+                return {'error_code': 'backupPreviewExpired' if str(error) == 'backupPreviewExpired' else 'backupRestoreTargetInvalid'}
+
+    def open_restored_history(self, vault_id):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            if vault_id not in self._restored_history_vaults:
+                return {'error_code': 'vaultContextExpired'}
+            return self.switch_vault(vault_id, self._context_id)
+
+    def start_storage_scan(self):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            import secrets
+            import storage_usage
+            import threading
+            token = secrets.token_hex(16)
+            context = self._context_id
+            root = Path(ROOT)
+            self._storage_scan = dict(token=token, context=context, state='scanning')
+            def cancelled():
+                current = self._storage_scan
+                return self._context_id != context or current is None or current['token'] != token
+            def run():
+                try:
+                    result = storage_usage.scan(root, cancelled)
+                    value = dict(token=token, context=context, state='complete', result=result)
+                except Exception:
+                    value = dict(token=token, context=context, state='failed', error_code='storageUnavailable')
+                with self._context_guard:
+                    if not cancelled():
+                        self._storage_scan = value
+            threading.Thread(target=run, daemon=True).start()
+            return dict(token=token, state='scanning')
+
+    def get_storage_scan(self, token):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            value = self._storage_scan
+            if value is None or value['token'] != token or value['context'] != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            return dict(value)
+
+    def open_storage_folder(self, category):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            paths = {'archive': 'library', 'attachments': 'library/attachments', 'sources': 'sources', 'history': 'library/backups', 'other': '.'}
+            if category not in paths:
+                return {'error_code': 'storageUnavailable'}
+            path = Path(ROOT) / paths[category]
+            if not path.is_dir() or any(item.is_symlink() or item.is_junction() for item in (path, *path.parents)):
+                return {'error_code': 'storageUnavailable'}
+            try:
+                os.startfile(str(path))
+                return {'opened': True}
+            except OSError:
+                return {'error_code': 'storageUnavailable'}
+
+    def open_storage_export(self, token, index):
+        with self._context_guard:
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            scan = self._storage_scan
+            if (scan is None or scan['token'] != token or scan['context'] != self._context_id
+                    or scan['state'] != 'complete' or type(index) is not int):
+                return {'error_code': 'vaultContextExpired'}
+            rows = scan['result']['external']
+            if index < 0 or index >= len(rows):
+                return {'error_code': 'storageUnavailable'}
+            path = Path(rows[index]['path'])
+            try:
+                if not path.is_dir() or any(item.is_symlink() or item.is_junction() for item in (path, *path.parents)):
+                    return {'error_code': 'storageUnavailable'}
+                os.startfile(str(path))
+                return {'opened': True}
+            except OSError:
+                return {'error_code': 'storageUnavailable'}
+
+    def set_backup_retention(self, keep):
+        return self._backup_action('keep', keep)
+
+    def protect_backup(self, digest, enabled):
+        return self._backup_action('protect', digest, enabled)
+
+    def preview_backup_cleanup(self, include_legacy=False):
+        return self._backup_action('preview', include_legacy)
+
+    def confirm_backup_cleanup(self, token):
+        return self._backup_action('confirm', token)
+
     def get_settings(self):
-        """读界面设置(逻辑在模块级 load_settings,单一来源),顺带返回
-        vault 名 = 项目根目录名(动态取,项目整体搬移/改名不出错)。"""
-        s = load_settings()
-        s["vault_name"] = ROOT.name
-        return s
+        """User settings and registered display name; isolated fixtures use folder name."""
+        with self._context_guard:
+            s = load_settings()
+            s["vault_name"] = (self._vault_registry.current["name"] if self._vault_registry is not None and self._vault_registry.current else ROOT.name if ROOT is not None else "")
+            return s
 
     def save_settings(self, settings):
         """写界面设置。白名单过滤:只收 theme/fontsize/lang 的合法值,其余键丢弃。
@@ -505,10 +2211,10 @@ class Api:
             src = settings if isinstance(settings, dict) else {}
             s = {k: (src.get(k) if src.get(k) in allowed else DEFAULT_SETTINGS[k])
                  for k, allowed in SETTINGS_KEYS.items()}
-            SETTINGS_JSON.write_text(
-                json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-            if self._window is not None:
-                self._window.set_title(APP_NAME if s["lang"] == "zh" else APP_NAME_EN)
+            with self._settings_lock:
+                core.atomic_write(SETTINGS_JSON, json.dumps(s, ensure_ascii=False, indent=1).encode('utf-8'))
+                if self._window is not None:
+                    self._window.set_title(APP_NAME if s["lang"] == "zh" else APP_NAME_EN)
             return {"ok": True}
         except Exception as e:
             return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
@@ -520,63 +2226,82 @@ class Api:
         resolve 后必须仍在 附件/ 之内,防构造 .. 越界变成任意文件读取/打开。
         返回 (Path, None) 或 (None, error_code);tuple 第二元素一处改动覆盖
         read/open 两个调用方,文案在前端 i18n 表(error.<code>)。"""
-        target = (ATTACH_DIR / str(saved)).resolve()
-        if not target.is_relative_to(ATTACH_DIR.resolve()):
-            return None, "attachmentEscape"
-        if not target.is_file():
-            return None, "attachmentMissing"
-        return target, None
+        for base in (ATTACH_DIR, MD_DIR / "attachments"):
+            target = (base / str(saved)).resolve()
+            if not target.is_relative_to(base.resolve()):
+                return None, "attachmentEscape"
+            if target.is_file():
+                return target, None
+        return None, "attachmentMissing"
 
     def open_attachment(self, saved):
         """系统默认程序打开附件(二进制/未知格式的兜底,B1 行为保留)。"""
-        try:
-            target, err = self._resolve_attachment(saved)
-            if err:
-                return {"error_code": err}
-            os.startfile(str(target))
-            return {"ok": True}
-        except Exception as e:
-            return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                target, err = self._resolve_attachment(saved)
+                if err:
+                    return {"error_code": err}
+                os.startfile(str(target))
+                return {"ok": True}
+            except Exception as e:
+                return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
 
     def open_external(self, url):
         """正文外链交系统默认浏览器(挂账 #15 甲案)。只放行 http/https——
         其余 scheme(file:/javascript:/mailto: 等)一律拒绝:os.startfile 对任意
         字符串都走 ShellExecute,不设闸等于把「经正文链接打开任意本地文件/协议」
-        暴露给库内容(外部导入的对话,内容不可信)。app 自身零联网:联网的是
+        暴露给库内容(外部导入的对话,内容不可信)。正文外链的联网方是
         用户默认浏览器,与附件外开(open_attachment)同一先例。"""
-        try:
-            u = str(url or "")
-            if not (u.startswith("http://") or u.startswith("https://")):
-                return {"error_code": "linkBlocked"}
-            os.startfile(u)
-            return {"ok": True}
-        except Exception as e:
-            return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                u = str(url or "")
+                if not (u.startswith("http://") or u.startswith("https://")):
+                    return {"error_code": "linkBlocked"}
+                os.startfile(u)
+                return {"ok": True}
+            except Exception as e:
+                return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
 
     def read_attachment(self, saved):
         """app 内阅读附件:校验 + 读文件 + 判类型 + 组返回。纯读,不写任何文件。
         文本超 2MB 或编码异常 → 降级 binary,前端转走 open_attachment。"""
-        try:
-            target, err = self._resolve_attachment(saved)
-            if err:
-                return {"error_code": err}
-            ext = target.suffix.lower()
-            name = target.name
-            if ext in IMAGE_EXT:
-                # file:// 直链(拍板 1):src 由校验过的路径生成,前端不拼路径
-                return {"kind": "image", "name": name, "src": target.as_uri()}
-            if ext in MD_EXT or ext in TEXT_EXT:
-                if target.stat().st_size > TEXT_MAX_BYTES:
-                    return {"kind": "binary", "name": name}
-                try:
-                    content = target.read_text(encoding="utf-8")
-                except UnicodeDecodeError:
-                    return {"kind": "binary", "name": name}
-                return {"kind": "markdown" if ext in MD_EXT else "text",
-                        "name": name, "content": content}
-            return {"kind": "binary", "name": name}
-        except Exception as e:
-            return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
+        request_context = self._context_id
+        with self._context_guard:
+            if request_context != self._context_id:
+                return {'error_code': 'vaultContextExpired'}
+            if ROOT is None:
+                return {'error_code': 'vaultRequired'}
+            try:
+                target, err = self._resolve_attachment(saved)
+                if err:
+                    return {"error_code": err}
+                ext = target.suffix.lower()
+                name = target.name
+                if ext in IMAGE_EXT:
+                    # file:// 直链(拍板 1):src 由校验过的路径生成,前端不拼路径
+                    return {"kind": "image", "name": name, "src": target.as_uri()}
+                if ext in MD_EXT or ext in TEXT_EXT:
+                    if target.stat().st_size > TEXT_MAX_BYTES:
+                        return {"kind": "binary", "name": name}
+                    try:
+                        content = target.read_text(encoding="utf-8")
+                    except UnicodeDecodeError:
+                        return {"kind": "binary", "name": name}
+                    return {"kind": "markdown" if ext in MD_EXT else "text",
+                            "name": name, "content": content}
+                return {"kind": "binary", "name": name}
+            except Exception as e:
+                return {"error_code": "internal", "detail": f"{type(e).__name__}: {e}"}
 
 
 def create_window():

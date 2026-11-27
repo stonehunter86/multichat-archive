@@ -1,0 +1,13 @@
+{
+  "export_format": "synthetic_claude_manifest_v0",
+  "files": [
+    {
+      "name": "conversations-000.zip",
+      "url": "https://example.invalid/a"
+    },
+    {
+      "name": "conversations-001.zip",
+      "url": "https://example.invalid/b"
+    }
+  ]
+}

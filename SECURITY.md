@@ -1,6 +1,8 @@
 # Security
 
-MultiChat Archive is a fully local, offline desktop application. This document describes what that means concretely, and how to report a problem.
+MultiChat Archive stores your archive locally. Browsing, search, local imports and
+exports work offline. The development checkout adds an optional, explicitly started
+Claude backup downloader; this document distinguishes that action from local use.
 
 ---
 
@@ -8,8 +10,9 @@ MultiChat Archive is a fully local, offline desktop application. This document d
 
 | Version | Supported |
 |---|---|
-| 1.1.x | Yes |
-| < 1.1 | No |
+| 1.7.x | Yes |
+| 1.3.x | Security fixes via upgrade to 1.7.x |
+| < 1.3 | No |
 
 ---
 
@@ -29,21 +32,41 @@ You can expect an acknowledgement within a few days. This is a single-maintainer
 
 The security properties of this program come mostly from what it does not do.
 
-**No network access.** The application makes no outbound connections of any kind: no telemetry, no analytics, no update checks, no crash reporting, no remote fonts, no CDN. The Markdown renderer is vendored locally rather than loaded from a CDN, and all icons are inline SVG rather than an icon library.
+**No background network access.** No telemetry, analytics, update checks, crash
+reporting, remote fonts or CDN. Download-manifest discovery, link display and local
+file checks make no network requests. Manual download is the default. Only clicking
+**Start automatic download** requests missing packages, one at a time. HTTPS and
+redirect destinations are restricted; the current downloader accepts Claude,
+Anthropic, Amazon AWS and CloudFront hosts. It does not access browser cookies or
+sign in on your behalf. Authentication or network failures return to manual completion.
+
+**One-use links are not probed or automatically retried.** An attempt is recorded
+before its GET. The first failure stops the queue. Attempt records persist under
+`library/download-state/`, including across target-folder changes, and contain
+only batch fingerprints and filenames. Signed URLs appear only in the local
+manifest and the user-requested link display/copy flow; downloader errors use fixed
+codes instead of raw network exception text. A consumed or expired link may require
+a new official export. This does not promise that a service will accept any request.
 
 **No listening ports.** The user interface is loaded over `file://`. No local HTTP server is started, so nothing on your machine or your network can reach the application.
 
-**No accounts, no cloud, no sync.** There is nothing to sign in to and nowhere for your data to go. Your archive is a folder on your disk.
+**Local account labels and user-level registry, no platform login or sync.** Account records distinguish imported backups locally. They contain generated IDs and editable labels, not login credentials. User vault registration and UI preferences (`theme`, `fontsize`, `lang`) are stored under `%LOCALAPPDATA%\MultiChatArchive` without conversation content; your archive itself stays in the vault folder(s) you choose.
 
-**Minimal dependency surface.** The archive engine uses only the Python standard library. The desktop shell adds `pywebview`. The frontend has no framework and no build step, which means no transitive package tree and no build-time code execution.
+**Minimal dependency surface.** The archive engine (`core.py`, `cli.py`) uses only the Python standard library. The desktop shell adds `pywebview`, and optional offline rule-package signature verification uses `cryptography` (Ed25519). The frontend has no framework and no build step, which means no transitive JS package tree and no build-time code execution.
 
 ---
 
 ## How your data is handled
 
-**The input folder is never written to.** Your unpacked official exports are treated as read-only. The tool reads them and never modifies, moves, or deletes anything inside.
+**Existing source files remain unchanged.** Local imports read exports without
+modifying them. Explicit backup acquisition may add missing packages or a copied
+manifest to the chosen save folder. A download uses an exclusive `.part` file and
+publishes it without overwriting an existing file after ZIP validation. Changing
+save folders leaves originals intact. Partial files are not treated as completed ZIPs.
 
-**The library is rotated before every write.** The previous three versions of the archive file are retained, so an interrupted or faulty write does not destroy your data.
+**Changed writes preserve previous bytes.** The prior archive is saved to a compressed, content-addressed `.json.gz` backup before atomic replacement (with configurable retention and protected upgrade restore points). Unchanged saves create no backup; failed commits retain the old cache and archive. Binary attachments are externalized under `library/attachments/` by content hash and never follow symlinks or junctions.
+
+**Project and memory content is read-only.** Only local labels and memberships are editable. Provider creator/account metadata, login histories and reflections are not copied into material records. Raw HTML is escaped and embedded Markdown images in material views render as text without network fetches. External links require explicit activation under the existing link policy.
 
 **Unrecognised data stops the merge.** If the parser encounters a structure it does not recognise, it counts the occurrences, reports them, and writes nothing at all. It will not guess, and it will not import a partial result.
 

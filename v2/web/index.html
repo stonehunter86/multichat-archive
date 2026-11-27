@@ -22,14 +22,18 @@
     </div>
     <div class="side-search">
       <input id="search" type="search" placeholder="搜索对话" data-i18n-placeholder="search.placeholder">
+      <div id="search-meta" class="side-search-meta" hidden></div>
     </div>
     <div id="nav-home" class="nav-home" data-i18n="nav.home">首页</div>
     <div id="tree" class="side-tree"></div>
     <div class="side-bottom">
-      <!-- 纯装饰标识,无交互(v0.9 批B P1 裁决:切换 vault 记 1.1);真实 tooltip 由 app.js 启动时以 vault.tooltip 覆写 -->
-      <span id="vault-name" class="vault" title="数据文件夹" data-i18n-title="vault.tooltipFallback">📁 …</span>
-      <button id="btn-help" class="icobtn" title="版本信息" data-i18n-title="help.title">?</button>
-      <button id="btn-settings" class="icobtn" title="设置" data-i18n-title="settings.title">⚙</button>
+      <button id="vault-name" type="button" class="vault" title="数据文件夹" data-i18n-title="vault.tooltipFallback" aria-haspopup="menu" aria-expanded="false">
+        <img class="vault-icon" src="assets/multichat-vault-C-v2.svg" alt="">
+        <span class="vault-label">…</span>
+      </button>
+      <button id="btn-project-search" class="icobtn" title="跨库筛选导出" aria-label="跨库筛选导出" data-i18n-title="project.title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button>
+      <button id="btn-help" class="icobtn" title="版本信息" data-i18n-title="help.title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3v.01"/></svg></button>
+      <button id="btn-settings" class="icobtn" title="设置" data-i18n-title="settings.title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-.7 2.4-2 .9L4 5.7l-2 3.5 1.8 1.7v2.2L2 14.8l2 3.5 2.3-.6 2 .9L9 21h6l.7-2.4 2-.9 2.3.6 2-3.5-1.8-1.7v-2.2L22 9.2l-2-3.5-2.3.6-2-.9L15 3Z"/><circle cx="12" cy="12" r="3"/></svg></button>
     </div>
   </aside>
   <main id="main">
@@ -38,8 +42,20 @@
   </main>
 </div>
 <button id="btn-expand" class="icobtn float-expand" hidden title="展开侧栏" data-i18n-title="side.expand">➡</button>
+<dialog id="backup-dialog" aria-labelledby="backup-title"></dialog>
 <script src="../vendor/marked.umd.js"></script>
 <script src="i18n.js"></script>
+<script src="search-navigation.js"></script>
+<script src="sidebar.js"></script>
+<script src="import-accounts.js"></script>
+<script src="catalog.js"></script>
+<script src="diagnostics.js"></script>
+<script src="backup-manager.js"></script>
+<script src="storage-manager.js"></script>
+<script src="settings.js"></script>
+<script src="project-search.js"></script>
+<script src="vault-manager.js"></script>
 <script src="app.js"></script>
+<script src="backup-dialog.js"></script>
 </body>
 </html>

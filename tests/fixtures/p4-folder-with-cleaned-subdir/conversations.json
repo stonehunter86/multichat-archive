@@ -1,0 +1,118 @@
+[
+  {
+    "uuid": "conv-synth-aaaa-1111-2222-333333333333",
+    "name": "Synthetic Claude New Fixture A",
+    "summary": "",
+    "created_at": "2026-08-01T10:00:00.000000Z",
+    "updated_at": "2026-08-01T10:00:01.000000Z",
+    "account": {
+      "uuid": "FAKE_ACCOUNT_UUID_SHOULD_NOT_ENTER_VAULT",
+      "full_name": "FAKE_CREATOR_FULL_NAME_SHOULD_NOT_ENTER"
+    },
+    "chat_messages": [
+      {
+        "uuid": "msg-human-0001",
+        "text": "Hello synthetic fixture — please ignore.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello synthetic fixture — please ignore."
+          },
+          {
+            "type": "injected_prompt_block",
+            "start_timestamp": "2026-08-01T10:00:00.000000Z",
+            "stop_timestamp": "2026-08-01T10:00:00.100000Z",
+            "flags": null,
+            "prompt": "SYNTHETIC_INJECTED_PROMPT_not_real_user_text",
+            "injection_source": "synthetic",
+            "initial_turn_only": true,
+            "skip_on_truncated_continuation": false
+          }
+        ],
+        "sender": "human",
+        "created_at": "2026-08-01T10:00:00.000000Z",
+        "updated_at": "2026-08-01T10:00:00.000000Z",
+        "attachments": [
+          {
+            "file_uuid": "FAKE_FILE_UUID_0001",
+            "file_name": "synth-note.txt",
+            "file_size": 42,
+            "file_type": "text/plain",
+            "extracted_content": "FAKE_EXTRACTED_CONTENT_SHOULD_NOT_ENTER_VAULT_lorem_ipsum_privacy"
+          }
+        ],
+        "files": [],
+        "parent_message_uuid": null
+      },
+      {
+        "uuid": "msg-asst-0001",
+        "text": "Synthetic assistant reply.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Synthetic assistant reply."
+          },
+          {
+            "type": "thinking",
+            "thinking": "synthetic thinking only"
+          }
+        ],
+        "sender": "assistant",
+        "created_at": "2026-08-01T10:00:01.000000Z",
+        "updated_at": "2026-08-01T10:00:01.000000Z",
+        "attachments": [],
+        "files": [],
+        "parent_message_uuid": "msg-human-0001"
+      }
+    ]
+  },
+  {
+    "uuid": "conv-synth-bbbb-1111-2222-333333333333",
+    "name": "Synthetic Claude New Fixture B",
+    "summary": "",
+    "created_at": "2026-08-02T11:00:00.000000Z",
+    "updated_at": "2026-08-02T11:00:01.000000Z",
+    "account": {
+      "uuid": "FAKE_ACCOUNT_UUID_SHOULD_NOT_ENTER_VAULT"
+    },
+    "chat_messages": [
+      {
+        "uuid": "msg-human-0002",
+        "text": "Second synth chat.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Second synth chat."
+          },
+          {
+            "type": "injected_prompt_block",
+            "prompt": "SYNTHETIC_INJECTED_PROMPT_2",
+            "injection_source": "synthetic"
+          }
+        ],
+        "sender": "human",
+        "created_at": "2026-08-02T11:00:00.000000Z",
+        "updated_at": "2026-08-02T11:00:00.000000Z",
+        "attachments": [],
+        "files": [],
+        "parent_message_uuid": null
+      },
+      {
+        "uuid": "msg-asst-0002",
+        "text": "Ack second.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Ack second."
+          }
+        ],
+        "sender": "assistant",
+        "created_at": "2026-08-02T11:00:01.000000Z",
+        "updated_at": "2026-08-02T11:00:01.000000Z",
+        "attachments": [],
+        "files": [],
+        "parent_message_uuid": "msg-human-0002"
+      }
+    ]
+  }
+]

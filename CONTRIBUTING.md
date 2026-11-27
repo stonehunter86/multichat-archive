@@ -1,8 +1,8 @@
 # Contributing
 
-Thank you for your interest in MultiChat Archive. This document applies to version 1.3.1.
+Thank you for your interest in MultiChat Archive. This document applies to version 1.7.1.
 
-It explains what kinds of contribution are welcome, what the project will not accept, and how changes are verified — including why no test suite ships with the release.
+It explains what kinds of contribution are welcome, what the project will not accept, and how changes are verified. The repository includes an offline synthetic test suite under `tests/` covering imports, schema migration, storage retention, and UI invariants.
 
 ---
 
@@ -23,7 +23,7 @@ The software is GPL-3.0-or-later, and the freedoms that license grants are real:
 **Bug reports.** These are the most valuable thing you can send. A good report includes:
 
 - what you did, what you expected, what happened instead
-- which platform's export you were merging (Claude, DeepSeek, or ChatGPT), and roughly when it was exported
+- which platform's export you were merging (Claude, DeepSeek, ChatGPT, Grok, or Gemini), and roughly when it was exported
 - the exact text of any error message
 
 Please **do not attach your export files or conversation content**. If a report requires sample data, construct a minimal synthetic example instead.
@@ -42,7 +42,7 @@ Please **do not attach your export files or conversation content**. If a report 
 
 **Vector search, plugin systems, framework rewrites.** Out of scope.
 
-**New platforms, without an export to work against.** Adding a fourth service is a contained change — one translation function, one detection case, no changes to the core or the frontend. But it cannot be written blind, and it cannot be verified against a format nobody has seen. If you would like a platform supported, the useful thing is a description of that platform's export structure, not conversation data.
+**New platforms, without an export to work against.** Adding another service is a contained adapter change — a translation module plus a detection case, without reshaping the core or the frontend. But it cannot be written blind, and it cannot be verified against a format nobody has seen. If you would like a platform supported, the useful thing is a description of that platform's export structure, not conversation data.
 
 ---
 
@@ -52,7 +52,11 @@ Every round of changes in this project ships with a machine-checked acceptance s
 
 **Those scripts are not distributed with this release.** They run against the author's real archive — real conversation counts, real attachments, real export folders — and are not part of the distribution; on a fresh clone they would fail immediately and meaninglessly. Shipping acceptance scripts that cannot run would misrepresent the project's test coverage rather than demonstrate it.
 
-A synthetic-fixture test suite — a handful of fabricated conversations exercising platform detection, deduplication, and export — is the right long-term answer and is planned. Until it exists, this section is the honest description of how the code is checked, and you should treat the absence of a `tests/` directory as a real gap rather than an oversight.
+The development checkout includes a standard-library synthetic import test suite
+under `tests/`, plus headless JavaScript checks for bilingual import reports. These
+cover manifest handling, ZIP/JSON validation, provider detection, refusal before
+writes, and import report behavior. They do not replace native GUI checks or private
+real-export acceptance runs. See [tests/README.md](tests/README.md) for commands and scope.
 
 ---
 
@@ -64,7 +68,7 @@ A few things worth knowing before you change the code:
 
 **Platform dialects live in exactly one place.** Each service's quirks are handled inside its own `normalize_*` function. Everything downstream — merging, browsing, search, export — sees only the neutral schema. Adding a platform means adding one such function plus one detection case; if you find yourself special-casing a platform outside that seam, something has gone wrong.
 
-**Detection order matters.** Two of the three supported services use a similarly-shaped export structure, distinguished by a single field. Reordering the checks will silently misclassify an entire batch.
+**Detection order matters.** Several supported services share similarly-shaped export structures, distinguished by specific fields or layout markers. Reordering the checks will silently misclassify an entire batch.
 
 **Never write to the input folder.** The unpacked official exports are the one thing in this system that cannot be regenerated. Everything else — the library, the Markdown, the attachments — can be rebuilt from them.
 

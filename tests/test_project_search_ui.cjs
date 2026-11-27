@@ -1,0 +1,173 @@
+// Real frontend, synthetic bridge; no private archive or network.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
+const out=process.env.MCA_TEST_OUTPUT || path.resolve(__dirname,'../../测试输出/当前运行/test_project_search_ui');
+(async()=>{
+ fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true,executablePath:process.env.MCA_BROWSER_EXE});
+ try{
+  const page=await browser.newPage({viewport:{width:1150,height:850}}),errors=[];let outbound=0;
+  page.on('pageerror',e=>errors.push(e.message));await page.route(/^https?:/,async r=>{outbound++;await r.abort();});
+  await page.addInitScript(()=>{
+   const cs=[{id:'a',uuid:'same',source:'claude',account_id:'a',name:'Original conversation',created_at:'2026-01-01',messages:[{sender:'human',blocks:[{t:'text',text:'paragraph\n\n'.repeat(200)}]}]},
+    {id:'b',uuid:'same',source:'gpt',name:'Other',created_at:'2026-01-01',messages:[]}];
+   const rows=Array.from({length:35},(_,i)=>({id:'result/'+i,name:'Topic '+i,source:i%2?'gpt':'claude',account_id:i%2?'':'b',created_at:'2026-10-'+String(i%28+1).padStart(2,'0')+'T00:00:00Z',hits:i+1,snippet:'needle <img src=x onerror=window.__unsafe=1>'}));
+   rows[0].created_at='2026-12-01T00:00:00Z';rows[1].created_at='bad-date';
+   cs.push(...rows.map(row=>({...row,uuid:'same',messages:[{sender:'human',blocks:[{t:'text',text:'needle first\n\n'+'paragraph\n\n'.repeat(80)+'needle second'},{t:'created_file',path:'synthetic.txt',saved:'synthetic.txt'}]}]})));
+   cs.find(c=>c.id==='result/4').summary='needle in summary';cs.find(c=>c.id==='result/4').messages=[];
+   cs.find(c=>c.id==='result/6').messages=[{sender:'human',blocks:[{t:'text',text:'**needle**'}]}];
+   window.__fixture=JSON.stringify({cs,rows});window.__raw={cs,rows};window.__calls=[];
+   window.__exports=[];window.__exportMode='cancel';
+   window.pywebview={api:{ensure_vault:async()=>({ok:true}),get_settings:async()=>({lang:'zh'}),save_settings:async()=>({ok:true}),get_conversations:async()=>cs,get_conversation:async id=>cs.find(c=>c.id===id),read_attachment:async()=>({kind:'text',name:'synthetic.txt',content:'attachment\n'.repeat(200)}),scan_import:async()=>({cancelled:true}),
+    get_catalog:async()=>({accounts:[{id:'a',source:'claude',label:'1'},{id:'b',source:'claude',label:'2'}],projects:[],memories:[],memberships:{}}),
+    search:async()=>['a'],
+    preview_project_export:async ids=>({conversations:ids.length,projects:0,documents:0,memories:0,attachment_notes:0,attachments:0,platforms:2,accounts:2,fingerprint:'synthetic-preview'}),
+    export_project_md:async ids=>{window.__exports.push(ids);if(window.__holdExport)await new Promise(r=>window.__releaseExport=r);if(window.__exportMode==='cancel')return {cancelled:true};if(window.__exportMode==='error')return {error_code:'exportSelectionMissing'};if(window.__exportMode==='reject')throw Error('Synthetic export failure');return {conversations:ids.length,attachment_notes:0,attachments:0,path:'isolated/selected-folder/2026-10-18-001'};},
+    project_search:async q=>{window.__calls.push(q);if(q==='failure')throw Error('Synthetic failure');if(q==='slow')await new Promise(r=>setTimeout(r,600));return q==='needle'?rows:q==='**'?[rows[6]]:q==='none'?[]:[{...rows[0],id:q,name:q}];}}};
+  });
+  await page.goto(pathToFileURL(path.resolve(__dirname,'../v2/web/index.html')).href);await page.evaluate(()=>window.dispatchEvent(new Event('pywebviewready')));
+  await page.waitForSelector('.account-tab');await page.locator('[data-account-tab="a"]').click();
+  await page.locator('[data-id="a"]').evaluate(n=>n.click());await page.waitForSelector('.conv-title');
+  await page.locator('#main').evaluate(n=>n.scrollTop=700);const hash=await page.evaluate(()=>location.hash);
+  await page.locator('#search').fill('ordinary');await page.waitForTimeout(180);await page.locator('#main').evaluate(n=>n.scrollTop=700);
+  const iconBoxes=await page.locator('.side-bottom .icobtn').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect(),s=n.querySelector('svg').getBoundingClientRect();return {w:r.width,h:r.height,sw:s.width,sh:s.height};}));
+  assert.deepEqual(iconBoxes,Array(3).fill({w:32,h:32,sw:16,sh:16}));
+  await page.screenshot({path:path.join(out,'footer-icons.png'),fullPage:true});
+  await page.locator('#btn-project-search').click();await page.waitForSelector('.project-dialog[open]');
+  assert.equal(await page.locator('.project-message').textContent(),'');assert.equal(await page.locator('.project-message').isVisible(),false);
+  assert.equal(await page.locator('.project-clear svg circle').count(),1);
+  assert.equal(await page.locator('.project-clear').evaluate(n=>getComputedStyle(n).borderTopWidth),'0px');
+  assert.equal(await page.locator('.project-close').evaluate(n=>getComputedStyle(n).borderTopWidth),'1px');
+  await page.screenshot({path:path.join(out,'empty-search.png'),fullPage:true});
+  assert.equal(await page.locator('.project-query').getAttribute('placeholder'),'搜索全部平台与账号的对话');
+  assert.equal(await page.locator('.project-results input').count(),0);
+  await page.locator('.project-query').fill('needle');await page.waitForFunction(()=>document.querySelectorAll('[data-project-id]').length===35);
+  assert.equal(await page.locator('[data-project-id]').first().getAttribute('data-project-id'),'result/0');
+  assert.equal(await page.locator('[data-project-id]').last().getAttribute('data-project-id'),'result/1');
+  await page.locator('[data-project-sort="time"]').click();
+  assert.equal(await page.locator('[data-project-id]').first().getAttribute('data-project-id'),'result/28');
+  assert.equal(await page.locator('[data-project-id]').last().getAttribute('data-project-id'),'result/1');
+  assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'asc');
+  await page.locator('[data-project-sort="time"]').click();assert.equal(await page.locator('[data-project-id]').first().getAttribute('data-project-id'),'result/0');
+  assert.ok((await page.locator('.project-results').textContent()).includes('ChatGPT'));
+  assert.ok((await page.locator('.project-results').textContent()).includes('Claude · 2'));
+  assert.equal(await page.locator('.project-results img').count(),0);assert.equal(await page.evaluate(()=>window.__unsafe),undefined);
+  await page.locator('[data-project-id="result/0"]').check();await page.locator('[data-project-sort="hits"]').click();
+  assert.equal(await page.locator('[data-project-id]').first().getAttribute('data-project-id'),'result/34');
+  await page.locator('[data-project-sort="hits"]').click();assert.equal(await page.locator('[data-project-id]').first().getAttribute('data-project-id'),'result/0');
+  assert.equal(await page.locator('[data-project-id="result/0"]').isChecked(),true);
+  await page.locator('[data-project-sort="hits"]').click();assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'desc');
+  assert.equal(await page.locator('.project-sort-arrow').count(),1);
+  assert.equal(await page.locator('[data-project-id="result/0"]').isChecked(),true);
+  await page.locator('.project-results').evaluate(n=>n.scrollTop=550);const scroll=await page.locator('.project-results').evaluate(n=>n.scrollTop);
+  await page.screenshot({path:path.join(out,'results.png'),fullPage:true});
+  await page.keyboard.press('Escape');await page.locator('.project-dialog').waitFor({state:'detached'});
+  assert.equal(await page.locator('#main').evaluate(n=>n.scrollTop),700);assert.equal(await page.evaluate(()=>location.hash),hash);
+  assert.equal(await page.locator('#search').inputValue(),'ordinary');assert.equal(await page.evaluate(()=>document.activeElement.id),'btn-project-search');
+  await page.locator('#btn-project-search').click();assert.equal(await page.locator('.project-query').inputValue(),'needle');
+  assert.equal(await page.locator('.project-sort-key[aria-pressed="true"]').getAttribute('data-project-sort'),'hits');assert.equal(await page.locator('.project-results').evaluate(n=>n.scrollTop),scroll);
+  assert.equal(await page.locator('[data-project-id="result/0"]').isChecked(),true);
+  await page.locator('[data-open-project-id="result/28"]').evaluate(n=>n.click());await page.locator('.project-dialog').waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.querySelector('#app .conv-title')?.textContent==='Topic 28');
+  assert.ok((await page.locator('#app .search-query-label').textContent()).includes('needle'));
+  assert.ok((await page.locator('#app .search-match-count').textContent()).includes('1 / 2'));
+  await page.locator('#app .search-match-buttons button').last().click();assert.ok((await page.locator('#app .search-match-count').textContent()).includes('2 / 2'));
+  assert.equal(await page.locator('#search').inputValue(),'ordinary');assert.equal(await page.locator('[data-account-tab="a"]').getAttribute('aria-selected'),'true');
+  await page.locator('#app .att').click();await page.waitForSelector('.att-pre');await page.locator('#app .back').click();await page.waitForSelector('#app .search-query-label');
+  assert.ok((await page.locator('#app .search-match-count').textContent()).includes('2 / 2'));
+  await page.screenshot({path:path.join(out,'project-reading.png'),fullPage:true});
+  await page.locator('#btn-project-search').click();assert.equal(await page.locator('.project-results').evaluate(n=>n.scrollTop),scroll);
+  assert.equal(await page.locator('.project-query').inputValue(),'needle');assert.equal(await page.locator('[data-project-id="result/0"]').isChecked(),true);
+  for(let i=0;i<2;i++){
+   await page.locator('[data-open-project-id="result/4"]').evaluate(n=>n.click());await page.locator('.project-dialog').waitFor({state:'detached'});
+   await page.waitForSelector('#app .search-summary');assert.ok((await page.locator('#app .search-match-count').textContent()).includes('1 / 1'));
+   await page.locator('#btn-project-search').click();assert.equal(await page.locator('[data-project-id="result/0"]').isChecked(),true);
+  }
+  await page.locator('.project-select-all').click();assert.ok((await page.locator('.project-selection').textContent()).includes('35'));
+  await page.locator('.project-query').fill('other');await page.waitForSelector('[data-project-id="other"]');
+  assert.ok((await page.locator('.project-selection').textContent()).includes('其中 35 篇不在当前结果中'));
+  await page.evaluate(()=>window.__holdExport=true);await page.locator('.project-export').click();await page.waitForFunction(()=>typeof window.__releaseExport==='function');assert.equal(await page.locator('.project-export').isDisabled(),true);
+  await page.evaluate(()=>{window.__holdExport=false;window.__releaseExport();});
+  await page.waitForFunction(()=>!document.querySelector('.project-export').disabled);
+  assert.equal(await page.locator('.project-query').inputValue(),'other');assert.ok((await page.locator('.project-selection').textContent()).includes('35'));
+  assert.equal((await page.evaluate(()=>window.__exports[0])).length,35);assert.equal((await page.evaluate(()=>window.__exports[0])).includes('other'),false);
+  await page.evaluate(()=>window.__exportMode='error');await page.locator('.project-export').click();await page.waitForFunction(()=>document.querySelector('.project-export-status').textContent.includes('已选对话已不存在'));
+  assert.ok((await page.locator('.project-selection').textContent()).includes('35'));
+  await page.evaluate(()=>window.__exportMode='reject');await page.locator('.project-export').click();await page.waitForFunction(()=>document.querySelector('.project-export-status').textContent.includes('Synthetic export failure'));
+  await page.evaluate(()=>window.__exportMode='success');await page.locator('.project-export').click();await page.waitForFunction(()=>document.querySelector('.project-export-status').textContent.includes('selected-folder'));
+  assert.equal(await page.locator('.project-query').inputValue(),'other');assert.ok((await page.locator('.project-selection').textContent()).includes('35'));
+  await page.screenshot({path:path.join(out,'project-export.png'),fullPage:true});
+  await page.locator('.project-deselect').click();assert.ok((await page.locator('.project-selection').textContent()).includes('已选 0'));
+  assert.equal(await page.locator('.project-export').isDisabled(),true);
+  await page.locator('.project-query').fill('**');await page.waitForSelector('[data-open-project-id="result/6"]');
+  await page.locator('[data-open-project-id="result/6"]').click();await page.locator('.project-dialog').waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.querySelector('#app .search-match-count')?.textContent.includes('原始内容里'));
+  assert.equal(await page.locator('#app .search-match-buttons button').first().isDisabled(),true);
+  await page.locator('#btn-project-search').click();assert.equal(await page.locator('.project-query').inputValue(),'**');
+  await page.locator('.project-query').fill('failure');await page.waitForFunction(()=>document.querySelector('.project-message').textContent.includes('Synthetic failure'));
+  await page.locator('.project-query').fill('slow');await page.locator('.project-query').press('Enter');await page.waitForFunction(()=>window.__calls.includes('slow'));
+  await page.locator('.project-query').fill('quick');await page.locator('.project-query').press('Enter');await page.waitForSelector('[data-project-id="quick"]');
+  await page.waitForTimeout(650);assert.equal(await page.locator('[data-project-id]').first().getAttribute('data-project-id'),'quick');
+  await page.locator('[data-project-id="quick"]').check();await page.locator('[data-project-sort="hits"]').click();
+  assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'asc');await page.locator('.project-clear').click();
+  assert.equal(await page.locator('.project-query').inputValue(),'');assert.equal(await page.locator('.project-sort-key[aria-pressed="true"]').getAttribute('data-project-sort'),'time');
+  assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'desc');
+  assert.equal(await page.locator('[data-project-id]').count(),0);assert.ok((await page.locator('.project-selection').textContent()).includes('已选 0'));
+  assert.equal(await page.evaluate(()=>document.activeElement.className),'project-query');
+  assert.equal(await page.locator('#app .search-query-label').count(),0);assert.equal(await page.locator('#search').inputValue(),'ordinary');
+  await page.locator('.project-query').fill('needle');await page.waitForSelector('[data-project-id="result/0"]');
+  await page.setViewportSize({width:480,height:700});assert.equal(await page.locator('.project-dialog').evaluate(n=>n.scrollWidth>n.clientWidth),false);
+  await page.screenshot({path:path.join(out,'narrow.png'),fullPage:true});
+  await page.locator('.project-close').click();await page.locator('.project-dialog').waitFor({state:'detached'});
+  await page.setViewportSize({width:1150,height:850});
+  await page.locator('#btn-settings').click();await page.locator('[data-k="lang"][data-v="en"]').click();await page.locator('.settings-close').click();await page.locator('.settings-dialog').waitFor({state:'detached'});
+  await page.locator('#btn-project-search').click();assert.equal(await page.locator('.project-query').inputValue(),'needle');
+  assert.equal(await page.locator('.project-heading h2').textContent(),'Search & Export');
+  await page.setViewportSize({width:480,height:700});
+  assert.equal(await page.locator('.project-dialog').evaluate(n=>n.scrollWidth>n.clientWidth),false);
+  assert.equal(await page.locator('.project-export').evaluate(n=>n.scrollWidth>n.clientWidth),false);
+  await page.screenshot({path:path.join(out,'renamed-en-narrow.png'),fullPage:true});
+  await page.setViewportSize({width:1150,height:850});
+  await page.locator('[data-project-sort="time"]').click();assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'asc');
+  await page.locator('[data-project-id="result/28"]').check();await page.locator('.project-results').evaluate(n=>n.scrollTop=350);
+  await page.locator('.project-close').click();await page.locator('.project-dialog').waitFor({state:'detached'});await page.locator('#btn-project-search').click();
+  assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'asc');assert.equal(await page.locator('[data-project-id="result/28"]').isChecked(),true);
+  assert.equal(await page.locator('.project-results').evaluate(n=>n.scrollTop),350);
+  await page.screenshot({path:path.join(out,'ascending-order.png'),fullPage:true});
+  await page.locator('.project-select-all').focus();await page.keyboard.press('Tab');await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('.project-dialog')),true);
+  // T8-01 returns to a project reader without losing query, active match, scroll or the dialog selection.
+  await page.locator('[data-open-project-id="result/28"]').evaluate(n=>n.click());await page.locator('.project-dialog').waitFor({state:'detached'});
+  await page.waitForSelector('#app .search-query-label');await page.locator('#app .search-match-buttons button').last().click();
+  await page.locator('#main').evaluate(n=>n.scrollTop=650);const readerHash=await page.evaluate(()=>location.hash),readerCount=await page.locator('.search-match-count').textContent();
+  await page.locator('[data-account-add="claude"]').click();await page.waitForSelector('.import-back');
+  await page.locator('#btn-settings').click();await page.locator('[data-k=lang][data-v=zh]').click();await page.locator('.settings-close').click();await page.locator('.settings-dialog').waitFor({state:'detached'});
+  await page.locator('.import-back').click();await page.waitForSelector('#app .search-query-label');
+  assert.equal(await page.evaluate(()=>location.hash),readerHash);assert.equal(await page.locator('#main').evaluate(n=>n.scrollTop),650);
+  const returnScrollSamples={immediate:await page.locator('#main').evaluate(n=>n.scrollTop)};
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));returnScrollSamples.afterLayout=await page.locator('#main').evaluate(n=>n.scrollTop);
+  assert.equal((await page.locator('.search-match-count').textContent()).match(/\d+ \/ \d+/)[0],readerCount.match(/\d+ \/ \d+/)[0]);assert.equal(await page.locator('#search').inputValue(),'ordinary');
+  assert.ok((await page.locator('.search-query-label').textContent()).includes('needle'));
+  await page.locator('#btn-project-search').click();assert.equal(await page.locator('.project-query').inputValue(),'needle');
+  assert.equal(await page.locator('[data-project-id="result/28"]').isChecked(),true);assert.equal(await page.locator('.project-sort').getAttribute('data-order'),'asc');
+  await page.locator('.project-close').click();await page.locator('.project-dialog').waitFor({state:'detached'});
+  returnScrollSamples.afterDialog=await page.locator('#main').evaluate(n=>n.scrollTop);
+  // Return through an attachment also preserves its parent conversation and scroll.
+  await page.locator('#app .att').evaluate(n=>n.click());await page.waitForSelector('.att-pre');await page.locator('#main').evaluate(n=>n.scrollTop=300);
+  const attachmentHash=await page.evaluate(()=>location.hash);await page.locator('[data-account-add="claude"]').click();await page.waitForSelector('.import-back');
+  await page.locator('.import-back').click();await page.waitForSelector('.att-pre');assert.equal(await page.evaluate(()=>location.hash),attachmentHash);
+  assert.equal(await page.locator('#main').evaluate(n=>n.scrollTop),300);await page.locator('#app .back').click();await page.waitForSelector('#app .search-query-label');
+  returnScrollSamples.afterAttachment=await page.locator('#main').evaluate(n=>n.scrollTop);fs.writeFileSync(path.join(out,'import-return-scroll.json'),JSON.stringify(returnScrollSamples,null,2));
+  assert.equal(await page.locator('#main').evaluate(n=>n.scrollTop),650);
+  // Ordinary reading has no project query, and a slower reader response still restores its position.
+  await page.evaluate(()=>location.hash='a');await page.waitForFunction(()=>document.querySelector('.conv-title')?.textContent==='Original conversation');
+  await page.locator('#main').evaluate(n=>n.scrollTop=720);await page.evaluate(()=>{const read=window.pywebview.api.get_conversation;window.pywebview.api.get_conversation=async id=>{await new Promise(r=>setTimeout(r,80));return read(id);};});
+  await page.locator('[data-account-add="claude"]').click();await page.waitForSelector('.import-back');await page.locator('.import-back').click();
+  await page.waitForFunction(()=>document.querySelector('.conv-title')?.textContent==='Original conversation');
+  assert.equal(await page.locator('#main').evaluate(n=>n.scrollTop),720);assert.equal(await page.locator('#search').inputValue(),'ordinary');
+  assert.equal(await page.locator('.search-query-label').count(),0);
+  await page.screenshot({path:path.join(out,'t8-import-return-reader.png')});
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.__raw)),await page.evaluate(()=>window.__fixture));
+  assert.deepEqual(await page.evaluate(()=>window.__t_missing),[]);assert.deepEqual(errors,[]);assert.equal(outbound,0);
+  fs.writeFileSync(path.join(out,'summary.json'),JSON.stringify({ok:true,allAccounts:true,sorts:true,selectionRetained:true,scrollRetained:true,ordinarySearchIsolated:true,projectReadingAndNavigation:true,attachmentReturn:true,selectedExport:true,cancelAndExportKeepState:true,exportFailuresHandled:true,staleResponseIgnored:true,clearResets:true,bilingual:true,narrow:true,importReturnProjectReader:true,importReturnAttachment:true,importReturnOrdinaryReader:true,errors,outbound},null,2));
+  console.log('Project search dialog, selection, sorting, state, errors and isolation: PASS');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

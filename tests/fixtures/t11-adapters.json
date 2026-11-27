@@ -1,0 +1,1304 @@
+{
+  "cases": [
+    {
+      "case_id": "claude-last-branch",
+      "provider": "claude",
+      "input": {
+        "uuid": "c",
+        "chat_messages": [
+          {
+            "uuid": "r",
+            "parent_message_uuid": null,
+            "sender": "assistant",
+            "text": "root"
+          },
+          {
+            "uuid": "old",
+            "parent_message_uuid": "r",
+            "sender": "assistant",
+            "content": [
+              {
+                "type": "synthetic_future_type",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "uuid": "new",
+            "parent_message_uuid": "r",
+            "sender": "assistant",
+            "text": "last"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "root",
+          "last"
+        ],
+        "senders": [
+          "assistant",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "claude-no-root-fallback",
+      "provider": "claude",
+      "input": {
+        "uuid": "c",
+        "chat_messages": [
+          {
+            "uuid": "a",
+            "parent_message_uuid": "b",
+            "sender": "assistant",
+            "text": "one"
+          },
+          {
+            "uuid": "b",
+            "parent_message_uuid": "a",
+            "sender": "assistant",
+            "text": "two"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "one",
+          "two"
+        ],
+        "senders": [
+          "assistant",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "claude-budget",
+      "provider": "claude",
+      "input": {
+        "uuid": "c",
+        "chat_messages": [
+          {
+            "uuid": "r",
+            "parent_message_uuid": null,
+            "sender": "assistant",
+            "content": [
+              {
+                "type": "token_budget",
+                "remaining": 20,
+                "start_timestamp": null,
+                "stop_timestamp": null,
+                "flags": null
+              },
+              {
+                "type": "text",
+                "text": "body"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "body"
+        ],
+        "senders": [
+          "assistant"
+        ],
+        "metadata": 1
+      }
+    },
+    {
+      "case_id": "claude-budget-bool-refused",
+      "provider": "claude",
+      "input": {
+        "uuid": "c",
+        "chat_messages": [
+          {
+            "uuid": "r",
+            "parent_message_uuid": null,
+            "sender": "assistant",
+            "content": [
+              {
+                "type": "token_budget",
+                "remaining": true,
+                "start_timestamp": null,
+                "stop_timestamp": null,
+                "flags": null
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "texts": null,
+        "senders": null,
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "gpt-selected-chain-assets-speech",
+      "provider": "gpt",
+      "input": {
+        "conversation_id": "g",
+        "create_time": 1700000000,
+        "current_node": "leaf",
+        "mapping": {
+          "r": {
+            "parent": null,
+            "message": {
+              "author": {
+                "role": "user"
+              },
+              "content": {
+                "content_type": "text",
+                "parts": [
+                  "question"
+                ]
+              }
+            }
+          },
+          "old": {
+            "parent": "r",
+            "message": {
+              "author": {
+                "role": "assistant"
+              },
+              "content": {
+                "content_type": "synthetic_future"
+              }
+            }
+          },
+          "leaf": {
+            "parent": "r",
+            "message": {
+              "author": {
+                "role": "assistant"
+              },
+              "content": {
+                "content_type": "multimodal_text",
+                "parts": [
+                  "answer",
+                  {
+                    "content_type": "audio_transcription",
+                    "text": "speech"
+                  },
+                  {
+                    "content_type": "image_asset_pointer",
+                    "asset_pointer": "file-service://file-synthetic"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "question",
+          "answer\n\nspeech"
+        ],
+        "senders": [
+          "human",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "gpt-fallback-and-existing-role-inference",
+      "provider": "gpt",
+      "input": {
+        "id": "g",
+        "current_node": "missing",
+        "mapping": {
+          "late": {
+            "message": {
+              "author": {
+                "role": "synthetic-role"
+              },
+              "content": {
+                "content_type": "text",
+                "parts": [
+                  "late"
+                ]
+              },
+              "create_time": 2
+            }
+          },
+          "early": {
+            "message": {
+              "author": {
+                "role": "user"
+              },
+              "content": {
+                "content_type": "text",
+                "parts": [
+                  "early"
+                ]
+              },
+              "create_time": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "early",
+          "late"
+        ],
+        "senders": [
+          "human",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "gpt-unknown-content",
+      "provider": "gpt",
+      "input": {
+        "id": "g",
+        "current_node": "r",
+        "mapping": {
+          "r": {
+            "message": {
+              "author": {
+                "role": "assistant"
+              },
+              "content": {
+                "content_type": "synthetic_future"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "texts": null,
+        "senders": null,
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "gpt-unknown-dict-part",
+      "provider": "gpt",
+      "input": {
+        "id": "g",
+        "current_node": "r",
+        "mapping": {
+          "r": {
+            "message": {
+              "author": {
+                "role": "user"
+              },
+              "content": {
+                "content_type": "multimodal_text",
+                "parts": [
+                  {
+                    "content_type": "synthetic_part"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "texts": null,
+        "senders": null,
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "gpt-thoughts-recap",
+      "provider": "gpt",
+      "input": {
+        "id": "g",
+        "current_node": "recap",
+        "mapping": {
+          "thought": {
+            "message": {
+              "author": {
+                "role": "assistant"
+              },
+              "content": {
+                "content_type": "thoughts",
+                "thoughts": [
+                  {
+                    "summary": "head",
+                    "content": "reason"
+                  }
+                ]
+              }
+            }
+          },
+          "recap": {
+            "parent": "thought",
+            "message": {
+              "author": {
+                "role": "assistant"
+              },
+              "content": {
+                "content_type": "reasoning_recap"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "head\n\nreason"
+        ],
+        "senders": [
+          "assistant",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "deepseek-last-branch-thinking-tools-file",
+      "provider": "deepseek",
+      "input": {
+        "id": "d",
+        "mapping": {
+          "root": {
+            "message": {
+              "fragments": [
+                {
+                  "type": "REQUEST",
+                  "content": "request"
+                }
+              ]
+            },
+            "parent": null,
+            "children": [
+              "old",
+              "last"
+            ]
+          },
+          "old": {
+            "message": {
+              "fragments": [
+                {
+                  "type": "synthetic_future"
+                }
+              ]
+            }
+          },
+          "last": {
+            "message": {
+              "fragments": [
+                {
+                  "type": "THINK",
+                  "content": "reason"
+                },
+                {
+                  "type": "RESPONSE",
+                  "content": "answer"
+                },
+                {
+                  "type": "SEARCH"
+                },
+                {
+                  "type": "FILE",
+                  "files": [
+                    {
+                      "file_name": "synthetic.pdf"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "request",
+          "reason",
+          "answer"
+        ],
+        "senders": [
+          "human",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "deepseek-no-root-fallback",
+      "provider": "deepseek",
+      "input": {
+        "id": "d",
+        "mapping": {
+          "a": {
+            "message": {
+              "fragments": [
+                {
+                  "type": "REQUEST",
+                  "content": "first"
+                }
+              ]
+            },
+            "parent": "b"
+          },
+          "b": {
+            "message": {
+              "fragments": [
+                {
+                  "type": "RESPONSE",
+                  "content": "second"
+                }
+              ]
+            },
+            "parent": "a"
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "first",
+          "second"
+        ],
+        "senders": [
+          "human",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "deepseek-unknown-fragment",
+      "provider": "deepseek",
+      "input": {
+        "id": "d",
+        "mapping": {
+          "root": {
+            "message": {
+              "fragments": [
+                {
+                  "type": "synthetic_future"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "texts": null,
+        "senders": null,
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "grok-all-branches-both-aliases",
+      "provider": "grok",
+      "input": {
+        "conversation": {
+          "id": "grok-one",
+          "title": "synthetic",
+          "create_time": "2026-01-01T00:00:00Z",
+          "modify_time": "2026-01-01T00:00:00Z"
+        },
+        "responses": [
+          {
+            "response": {
+              "_id": "a",
+              "conversation_id": "grok-one",
+              "sender": "human",
+              "parent_response_id": "",
+              "message": "a",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "b",
+              "conversation_id": "grok-one",
+              "sender": "ASSISTANT",
+              "parent_response_id": "a",
+              "message": "b",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "c",
+              "conversation_id": "grok-one",
+              "sender": "assistant",
+              "parent_response_id": "a",
+              "message": "c",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "a",
+          "b",
+          "c"
+        ],
+        "senders": [
+          "human",
+          "assistant",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "grok-reviewed-external-root",
+      "provider": "grok",
+      "input": {
+        "conversation": {
+          "id": "grok-one",
+          "title": "synthetic",
+          "create_time": "2026-01-01T00:00:00Z",
+          "modify_time": "2026-01-01T00:00:00Z"
+        },
+        "responses": [
+          {
+            "response": {
+              "_id": "a",
+              "conversation_id": "grok-one",
+              "sender": "human",
+              "parent_response_id": "export-boundary",
+              "message": "a",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "b",
+              "conversation_id": "grok-one",
+              "sender": "ASSISTANT",
+              "parent_response_id": "a",
+              "message": "b",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "c",
+              "conversation_id": "grok-one",
+              "sender": "assistant",
+              "parent_response_id": "a",
+              "message": "c",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "texts": [
+          "a",
+          "b",
+          "c"
+        ],
+        "senders": [
+          "human",
+          "assistant",
+          "assistant"
+        ],
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "grok-unknown-role",
+      "provider": "grok",
+      "input": {
+        "conversation": {
+          "id": "grok-one",
+          "title": "synthetic",
+          "create_time": "2026-01-01T00:00:00Z",
+          "modify_time": "2026-01-01T00:00:00Z"
+        },
+        "responses": [
+          {
+            "response": {
+              "_id": "a",
+              "conversation_id": "grok-one",
+              "sender": "human",
+              "parent_response_id": "",
+              "message": "a",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "b",
+              "conversation_id": "grok-one",
+              "sender": "HUMAN",
+              "parent_response_id": "a",
+              "message": "b",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "c",
+              "conversation_id": "grok-one",
+              "sender": "assistant",
+              "parent_response_id": "a",
+              "message": "c",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "texts": null,
+        "senders": null,
+        "metadata": 0
+      }
+    },
+    {
+      "case_id": "grok-multiple-external-parents",
+      "provider": "grok",
+      "input": {
+        "conversation": {
+          "id": "grok-one",
+          "title": "synthetic",
+          "create_time": "2026-01-01T00:00:00Z",
+          "modify_time": "2026-01-01T00:00:00Z"
+        },
+        "responses": [
+          {
+            "response": {
+              "_id": "a",
+              "conversation_id": "grok-one",
+              "sender": "human",
+              "parent_response_id": "",
+              "message": "a",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "b",
+              "conversation_id": "grok-one",
+              "sender": "ASSISTANT",
+              "parent_response_id": "another-boundary",
+              "message": "b",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          },
+          {
+            "response": {
+              "_id": "c",
+              "conversation_id": "grok-one",
+              "sender": "assistant",
+              "parent_response_id": "a",
+              "message": "c",
+              "create_time": "2026-01-01T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "texts": null,
+        "senders": null,
+        "metadata": 0
+      }
+    }
+  ],
+  "results": [
+    {
+      "case_id": "claude-last-branch",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "claude",
+        "uuid": "c",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "root"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "last"
+              }
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "fallback_text": 2
+      }
+    },
+    {
+      "case_id": "claude-no-root-fallback",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "claude",
+        "uuid": "c",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "two"
+              }
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "fallback_text": 2
+      }
+    },
+    {
+      "case_id": "claude-budget",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "claude",
+        "uuid": "c",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "body"
+              }
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "token_budget": 1,
+        "metadata:token_budget": 1,
+        "text": 1
+      }
+    },
+    {
+      "case_id": "claude-budget-bool-refused",
+      "ok": true,
+      "accepted": false,
+      "error_code": "UNKNOWN_CONTENT",
+      "normalized": {
+        "source": "claude",
+        "uuid": "c",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": []
+          }
+        ]
+      },
+      "stats": {
+        "token_budget": 1,
+        "unknown:token_budget": 1
+      }
+    },
+    {
+      "case_id": "gpt-selected-chain-assets-speech",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "gpt",
+        "uuid": "g",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "2023-11-14T22:13:20.000000Z",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "human",
+            "created_at": "2023-11-14T22:13:20.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "question"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "2023-11-14T22:13:20.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "answer\n\nspeech"
+              }
+            ],
+            "atts": [
+              "file-synthetic"
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "gpt.text": 1,
+        "gpt.multimodal_text": 1,
+        "gpt.part.audio_transcription": 1,
+        "gpt.part.image_asset_pointer": 1
+      }
+    },
+    {
+      "case_id": "gpt-fallback-and-existing-role-inference",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "gpt",
+        "uuid": "g",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "human",
+            "created_at": "1970-01-01T00:00:01.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "early"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "1970-01-01T00:00:02.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "late"
+              }
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "gpt.text": 2
+      }
+    },
+    {
+      "case_id": "gpt-unknown-content",
+      "ok": true,
+      "accepted": false,
+      "error_code": "UNKNOWN_CONTENT",
+      "normalized": {
+        "source": "gpt",
+        "uuid": "g",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": []
+          }
+        ]
+      },
+      "stats": {
+        "gpt.synthetic_future": 1,
+        "unknown:gpt:synthetic_future": 1
+      }
+    },
+    {
+      "case_id": "gpt-unknown-dict-part",
+      "ok": true,
+      "accepted": false,
+      "error_code": "UNKNOWN_CONTENT",
+      "normalized": {
+        "source": "gpt",
+        "uuid": "g",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "human",
+            "created_at": "",
+            "blocks": []
+          }
+        ]
+      },
+      "stats": {
+        "gpt.multimodal_text": 1,
+        "gpt.part.synthetic_part": 1,
+        "unknown:gpt-part:synthetic_part": 1
+      }
+    },
+    {
+      "case_id": "gpt-thoughts-recap",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "gpt",
+        "uuid": "g",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "thinking",
+                "text": "head\n\nreason"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": []
+          }
+        ]
+      },
+      "stats": {
+        "gpt.thoughts": 1,
+        "gpt.reasoning_recap": 1
+      }
+    },
+    {
+      "case_id": "deepseek-last-branch-thinking-tools-file",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "deepseek",
+        "uuid": "d",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "human",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "request"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "thinking",
+                "text": "reason"
+              },
+              {
+                "t": "text",
+                "text": "answer"
+              },
+              {
+                "t": "tool",
+                "name": "web_search"
+              }
+            ],
+            "atts": [
+              "synthetic.pdf"
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "ds.REQUEST": 1,
+        "ds.THINK": 1,
+        "ds.RESPONSE": 1,
+        "ds.SEARCH": 1,
+        "ds.FILE": 1
+      }
+    },
+    {
+      "case_id": "deepseek-no-root-fallback",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "deepseek",
+        "uuid": "d",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "human",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "first"
+              }
+            ]
+          },
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "second"
+              }
+            ]
+          }
+        ]
+      },
+      "stats": {
+        "ds.REQUEST": 1,
+        "ds.RESPONSE": 1
+      }
+    },
+    {
+      "case_id": "deepseek-unknown-fragment",
+      "ok": true,
+      "accepted": false,
+      "error_code": "UNKNOWN_CONTENT",
+      "normalized": {
+        "source": "deepseek",
+        "uuid": "d",
+        "name": "无标题",
+        "summary": "",
+        "created_at": "",
+        "updated_at": "",
+        "messages": [
+          {
+            "sender": "assistant",
+            "created_at": "",
+            "blocks": []
+          }
+        ]
+      },
+      "stats": {
+        "ds.synthetic_future": 1,
+        "unknown:synthetic_future": 1
+      }
+    },
+    {
+      "case_id": "grok-all-branches-both-aliases",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "grok",
+        "uuid": "grok-one",
+        "name": "synthetic",
+        "summary": "",
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "updated_at": "2026-01-01T00:00:00.000000Z",
+        "messages": [
+          {
+            "uuid": "a",
+            "parent_uuid": "",
+            "sender": "human",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "a"
+              }
+            ],
+            "grok": {
+              "attachment_ids": []
+            }
+          },
+          {
+            "uuid": "b",
+            "parent_uuid": "a",
+            "sender": "assistant",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "b"
+              }
+            ],
+            "grok": {
+              "attachment_ids": []
+            }
+          },
+          {
+            "uuid": "c",
+            "parent_uuid": "a",
+            "sender": "assistant",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "c"
+              }
+            ],
+            "grok": {
+              "attachment_ids": []
+            }
+          }
+        ],
+        "grok": {}
+      },
+      "stats": {
+        "grok.attachment_refs": 0,
+        "grok.messages": 3
+      }
+    },
+    {
+      "case_id": "grok-reviewed-external-root",
+      "ok": true,
+      "accepted": true,
+      "error_code": null,
+      "normalized": {
+        "source": "grok",
+        "uuid": "grok-one",
+        "name": "synthetic",
+        "summary": "",
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "updated_at": "2026-01-01T00:00:00.000000Z",
+        "messages": [
+          {
+            "uuid": "a",
+            "parent_uuid": "export-boundary",
+            "sender": "human",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "a"
+              }
+            ],
+            "grok": {
+              "attachment_ids": []
+            }
+          },
+          {
+            "uuid": "b",
+            "parent_uuid": "a",
+            "sender": "assistant",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "b"
+              }
+            ],
+            "grok": {
+              "attachment_ids": []
+            }
+          },
+          {
+            "uuid": "c",
+            "parent_uuid": "a",
+            "sender": "assistant",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "blocks": [
+              {
+                "t": "text",
+                "text": "c"
+              }
+            ],
+            "grok": {
+              "attachment_ids": []
+            }
+          }
+        ],
+        "grok": {}
+      },
+      "stats": {
+        "grok.attachment_refs": 0,
+        "grok.boundary_roots": 1,
+        "grok.messages": 3
+      }
+    },
+    {
+      "case_id": "grok-unknown-role",
+      "ok": true,
+      "accepted": false,
+      "error_code": "INPUT_REJECTED",
+      "normalized": null,
+      "stats": {
+        "grok.attachment_refs": 0
+      }
+    },
+    {
+      "case_id": "grok-multiple-external-parents",
+      "ok": true,
+      "accepted": false,
+      "error_code": "INPUT_REJECTED",
+      "normalized": null,
+      "stats": {
+        "grok.attachment_refs": 0
+      }
+    }
+  ]
+}

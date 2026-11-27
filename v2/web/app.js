@@ -5,11 +5,13 @@
    纪律:一切 window.pywebview.api 调用只发生在 pywebviewready 之后。 */
 (function(){
 'use strict';
-var APP_VERSION = '1.3.1';   // 公开发行版(2026-07-28);与 app.py 同名常量同值,两侧须一致
+var APP_VERSION = '1.7.1';   // Matched by app.py; independent of archive schema.
+var APP_BUILD_ID = '20261127-171';
 var APP_NAME = '多平台AI对话归档工具';
 var APP_NAME_EN = 'MultiChat Archive';
 var COPYRIGHT = '© 2026 Hanbai Han';   // 法定名(决策点 3,2026-07-28 落地;不译常量,零 i18n key):与 LICENSE/CITATION.cff/CIPO 全链同名(CIPO 表单体例 HAN, HANBAI 为同名异排)
-var SOURCE_LABEL = { claude: 'Claude', deepseek: 'DeepSeek', gpt: 'ChatGPT' };   // 组头官方原名;未知 source 回退原串
+var SOURCE_LABEL = { claude: 'Claude', deepseek: 'DeepSeek', gpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok' };   // 组头官方原名;未知 source 回退原串
+function sourceLabel(source){return SOURCE_LABEL[source] || source;}
 var UNKNOWN_YM = '__unknown__';   // 时间兜底哨兵:进 data-key/treeOpen/值比较,标识不进 i18n(显示走 t('tree.unknownTime'))
 
 var layout = document.getElementById('layout');
@@ -17,6 +19,7 @@ var mainEl = document.getElementById('main');
 var app = document.getElementById('app');
 var tree = document.getElementById('tree');
 var input = document.getElementById('search');
+var searchMeta = document.getElementById('search-meta');
 var statusbar = document.getElementById('statusbar');
 var statusMsg = document.getElementById('statusbar-msg');
 var btnCollapse = document.getElementById('btn-collapse');
@@ -24,24 +27,95 @@ var btnExpand = document.getElementById('btn-expand');
 
 var LIST = [], byId = {};
 var q = '';
+var statusSeq = 0; // A dismissed/replaced operation notice cannot be revived by a late retry.
+var importRefreshRetry = null;
 var searchHits = null;   // 后端搜索命中集(uuid→1);null = 无过滤/全集(空查询或命中集未到)
+var searchHitsQuery = '';
+var searchSrc = '';      // 侧栏搜索态平台快捷筛选(纯内存,清空搜索即归零)
 var searchSeq = 0;       // 请求编号:丢弃过期响应/过期错误(正确性不押概率)
 var searchTimer = null;  // 防抖 50ms
 var treeOpen = {};                       // 折叠状态,会话内记忆(不持久)
+var searchTreeOpen = {}, searchTreeQuery = ''; // Search folding never changes the browsing tree.
 var sortDesc = true;                     // 排序 toggle:仅内存,每次开 app 回倒序
 var locSrc = null, locYear = null;       // 定位器选择态:跨 renderHome 重绘保留,重绘时校验(拍板③)
 var locMonth = null;                     // 月选中高亮(补丁③)
 var locLastChain = [];                   // 定位器自有链(上次定位展开的整条 key 集);收旧链只碰此数组内 key(隔离硬约束)
 var currentUuid = null;                  // 主区当前对话
+var currentConv = null;
+var currentSummary = '', viewSeq = 0;
+var projectRead = null; // A project-result keyword never replaces the ordinary sidebar query.
+var conversationSearch = ConversationSearch.create(app, mainEl, t);
 var backCtx = { uuid: null, scroll: 0 }; // 附件页「返回对话」的现场
+var importReturn=null,importRestore=null;
 var SETTINGS = { theme: 'warm', fontsize: 'medium', lang: 'zh' };   // 六浅色方案,默认暖纸;lang 供 i18n.js 消费
+var catalogUI = CatalogUI.create({app:app,main:mainEl,esc:esc,t:t,md:renderMd,source:sourceLabel,platforms:Object.keys(SOURCE_LABEL),
+  busy:function(){return busy;},list:function(){return LIST;}, query:function(){return q;}, tree:renderTree,
+  search:conversationSearch,status:status,error:errMsg,export:catalogExport,refresh:refreshArchive,
+  openMemory:function(state){settingsUI.open({memory:state});},refreshSettings:function(){settingsUI.refresh();},
+  home:function(){if(location.hash)location.hash='';else route();},importNew:onNewClaudeAccount,importTarget:onImportTarget,
+  importHome:function(){
+    if(!isImportRoute(decodeURIComponent(location.hash.replace(/^#/,''))))return;
+    // pushState emits no later hashchange: finish routing before showing this import's result.
+    history.pushState(null,'',location.pathname+location.search);route();
+  },
+  enterImport:captureImportReturn,returnImport:returnFromImport});
+
+var settingsLastRoute='';
+var settingsUI=SettingsUI.create({esc:esc,t:t,values:function(){return SETTINGS;},
+  memories:function(root,state){return catalogUI.mountMemories(root,state);},
+  compatibility:function(root,state){return DiagnosticUI.mount(root,{esc:esc,t:t,busy:function(){return busy;},source:sourceLabel,geminiCounts:geminiCounts,
+    context:function(){return vaultUI?vaultUI.context():'';},language:function(){return SETTINGS.lang==='en'?'en-US':'zh-CN';}},state);},
+  active:function(v){document.getElementById('btn-settings').classList.toggle('active',v);},
+  change:function(k,v){SETTINGS[k]=v;applySettings();saveSettings();if(k==='lang')applyLang();else settingsUI.refresh();}});
+
+var projectSearchUI=ProjectSearchUI.create({esc:esc,t:t,
+  search:function(query){return window.pywebview.api.project_search(query);},
+  source:function(source){return SOURCE_LABEL[source] || source;},
+  account:function(id){return catalogUI.accountName(id);},date:fmtDate,
+  openConversation:function(id,query){
+    if(!byId[id])return false;
+    projectRead={id:id,query:query};backCtx={uuid:null,scroll:0};
+    if(decodeURIComponent(location.hash.slice(1))===id)route();else location.hash=id;
+    return true;
+  },
+  clearReading:function(){projectRead=null;refreshConversationSearch(false);},
+  previewSelected:function(ids){return window.pywebview.api.preview_project_export(ids);},previewText:formatExportPreview,
+  exportSelected:function(ids,fingerprint){
+    if(busy)return Promise.reject(new Error(t('project.busy')));
+    lockButtons(true);
+    return Promise.resolve().then(function(){return window.pywebview.api.export_project_md(ids,fingerprint);}).finally(function(){lockButtons(false);});
+   },error:errMsg,openExportResult:openExportResult,
+  active:function(value){document.getElementById('btn-project-search').classList.toggle('active',value);}});
+
+async function refreshArchive(){
+  if(searchTimer){clearTimeout(searchTimer);searchTimer=null;}
+  ++searchSeq; // Replies from before the committed archive refresh are no longer valid.
+  var warnings=[];
+  try{setList(await window.pywebview.api.get_conversations());}catch(error){warnings.push('list');}
+  try{await catalogUI.reload();}catch(error){warnings.push('catalog');}
+  if(catalogUI.sidebarError())warnings.push('sidebar');
+  renderTree();if(document.getElementById('export-range'))loadExportPreview();
+  if(q){var result=await doSearch(q,true);if(result && result.search_warning)warnings.push('search');}
+  return {warnings:warnings};
+}
+function catalogExport(opts){
+  if (busy) return;
+  lockButtons(true);
+  window.pywebview.api.export_md(opts).then(function(r){
+    if (r && r.cancelled){status(t('common.cancelled')+operationWarning(r));return;}
+    if (!r || r.error_code){status(errMsg(r),true);return;}
+    showExportResult(r);
+  }).catch(function(err){status(String(err),true);}).finally(function(){lockButtons(false);});
+}
 
 function esc(s){
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
                   .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-/* marked 配置沿用 B1:GFM + 单换行=br + 原始 HTML 一律转义(注入面已堵) */
+/* Markdown only creates image placeholders, never an automatic image resource.
+   Explicit, verified local image links use the attachment reader on click. */
+var localImageLinks = null; // Synchronous render context; never shared across messages.
 marked.use({
   gfm: true,
   breaks: true,
@@ -49,6 +123,20 @@ marked.use({
     html: function(token){
       if (typeof token === 'string') return esc(token);
       return esc((token && (token.raw != null ? token.raw : token.text)) || '');
+    },
+    link: function(token){
+      var saved=localImageLinks && localImageLinks[token.href];
+      if(!saved)return false;
+      return '<a href="#" class="att" data-saved="'+esc(saved)+'">'+this.parser.parseInline(token.tokens)+'</a>';
+    },
+    image: function(token){
+      var label=esc(t('conv.imageNotLoaded',{name:token.text || t('attach.kindImage')}));
+      var href=String(token.href || '');
+      var saved=localImageLinks && localImageLinks[href];
+      if(saved)return '<a class="att image-placeholder" href="#" data-saved="'+esc(saved)+'">'+esc(token.text || t('attach.kindImage'))+'</a>';
+      return /^https?:\/\//i.test(href)
+        ? '<a class="image-placeholder" href="'+esc(href)+'">'+label+'</a>'
+        : '<span class="image-placeholder">'+label+'</span>';
     }
   }
 });
@@ -100,8 +188,11 @@ function cleanGptDirectives(s){
     .replace(/^【\{[^\n]*\}】\s*$/gm, '')
     .replace(/^:{3,}\s*$/gm, '');
 }
-function renderMd(src){
-  return marked.parse(cleanGptDirectives(cleanGptMarks(String(src == null ? '' : src))));
+function renderMd(src, images, preserve){
+  var previous=localImageLinks;
+  localImageLinks=Object.assign(Object.create(null),images || {});
+  try{return marked.parse(preserve ? String(src == null ? '' : src) : cleanGptDirectives(cleanGptMarks(String(src == null ? '' : src))));}
+  finally{localImageLinks=previous;}
 }
 
 function fmtDate(iso){   // 屏幕日期转本地时区;年月分组/落盘目录仍 UTC(口径句在 about.desc)
@@ -113,16 +204,24 @@ function fmtDate(iso){   // 屏幕日期转本地时区;年月分组/落盘目�
 }
 function fmtMD(iso){ var s = fmtDate(iso); return s ? s.slice(5) : ''; }   // 侧栏树 MM-DD,与 fmtDate 同口径
 function basename(p){ return String(p || '').split('/').pop(); }
-function status(msg, isErr){
+function status(msg, isErr, keepSequence){
+  if(!keepSequence)++statusSeq;importRefreshRetry=null;
   statusbar.hidden = !msg;
   // ⚠️ 是状态类型标记非文案,由本渲染层按 kind 加,不进任何译文串(审定表 §三.1)
   // D1b-2:写点改到 #statusbar-msg——容器 textContent 会把 × 按钮节点连根抹掉(取证 H6);
   // 单一写点不变,12 个调用点零改动
   statusMsg.textContent = msg ? ((isErr ? '⚠️ ' : '') + msg) : '';
+  if(isErr && /[A-Za-z]:[\\/]/.test(msg || '')){
+    var raw=String(msg),short=raw.replace(/['"]?[A-Za-z]:[\\/][^\r\n]+/g,t('error.pathInDetails'));
+    statusMsg.textContent='⚠️ '+short;
+    var details=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('textarea');
+    details.className='status-error-details';summary.textContent=t('error.showDetails');text.value=raw;text.readOnly=true;text.setAttribute('aria-label',t('error.fullDetails'));details.append(summary,text);statusMsg.appendChild(details);
+  }
   statusbar.className = 'statusbar' + (isErr ? ' err' : '');
 }
 // statusbar ×:只藏不清,下一条 status() 整体覆盖;title 走 data-i18n-title 由 applyI18nDom 重译
 document.getElementById('statusbar-close').addEventListener('click', function(){
+  ++statusSeq;importRefreshRetry=null;
   statusbar.hidden = true;
 });
 /* 外链总闸(挂账 #15 甲案):#main 内一切 <a> 的整窗导航一律拦截。
@@ -148,15 +247,49 @@ mainEl.addEventListener('click', function(ev){
 var busy = true;   // 初始 true = 连接后端前禁用(原 HTML disabled 语义保留)
 function lockButtons(v){
   busy = v;
+  window.dispatchEvent(new CustomEvent('mca-busy',{detail:v}));
   var bm = document.getElementById('btn-merge');
   var be = document.getElementById('btn-export');
   if (bm) bm.disabled = v;
   if (be) be.disabled = v;
+  var sidebarRetry=tree.querySelector('.sidebar-load-retry');if(sidebarRetry)sidebarRetry.disabled=v;
+  var convExport=app.querySelector('[data-conv-export]');if(convExport)convExport.disabled=v;
+  updateExportPreview();
+  app.querySelectorAll('.new-account-page button,.new-account-page input,.new-account-page select').forEach(function(n){n.disabled=v;});
+}
+function isImportRoute(id){
+  try{return id.slice(0,2)==='r/' && JSON.parse(id.slice(2)).kind==='new-account';}catch(ignore){return false;}
+}
+function captureImportReturn(source){
+  var id=decodeURIComponent(location.hash.slice(1));
+  if(isImportRoute(id))return;
+  importReturn={id:id,hash:location.hash,scroll:mainEl.scrollTop,treeScroll:tree.scrollTop,source:source,
+    project:projectRead,attachment:{uuid:backCtx.uuid,scroll:backCtx.scroll},query:q,input:input.value,hits:searchHits,hitsQuery:searchHitsQuery};
+}
+function returnFromImport(){
+  if(busy)return;
+  var saved=importReturn;importReturn=null;
+  if(!saved){location.hash='';return;}
+  if(searchTimer){clearTimeout(searchTimer);searchTimer=null;}++searchSeq;
+  q=saved.query;input.value=saved.input;searchHits=saved.hits;searchHitsQuery=saved.hitsQuery;
+  projectRead=saved.project;backCtx=saved.attachment;treeScrollRestore=saved.treeScroll;
+  importRestore=saved;location.hash=saved.hash;
+}
+function restoreImportPosition(id){
+  if(!importRestore || importRestore.id!==id)return;
+  var saved=importRestore;importRestore=null;mainEl.scrollTop=saved.scroll;
+  var target=Array.from(tree.querySelectorAll('[data-account-add]')).find(function(n){return n.dataset.accountAdd===saved.source;});
+  if(target)target.focus({preventScroll:true});
 }
 function setList(list){
   LIST = list || [];
-  byId = {};
-  LIST.forEach(function(l){ byId[l.uuid] = l; });
+  exportPreview=null;++exportPreviewSeq;
+  projectSearchUI.invalidate();
+  byId = Object.create(null);
+  LIST.forEach(function(l){ byId[l.id || l.uuid] = l; });
+  var counts = Object.create(null);
+  LIST.forEach(function(l){ counts[l.uuid] = (counts[l.uuid] || 0) + 1; });
+  LIST.forEach(function(l){ if (counts[l.uuid] === 1) byId[l.uuid] = l; });
 }
 
 /* ---------- 设置 ---------- */
@@ -164,17 +297,29 @@ function applySettings(){
   document.documentElement.setAttribute('data-theme', SETTINGS.theme);
   document.documentElement.setAttribute('data-fontsize', SETTINGS.fontsize);
 }
+var settingsSaveQueue=Promise.resolve(),settingsSaveVersion=0;
 function saveSettings(){
-  window.pywebview.api.save_settings({
-    theme: SETTINGS.theme, fontsize: SETTINGS.fontsize, lang: SETTINGS.lang
-  }).then(function(r){
-    if (r && r.error_code) status(t('settings.saveFailed', { error: errMsg(r) }), true);
+  var snapshot={theme:SETTINGS.theme,fontsize:SETTINGS.fontsize,lang:SETTINGS.lang},version=++settingsSaveVersion;
+  settingsUI.setError('');
+  settingsSaveQueue=settingsSaveQueue.then(function(){return window.pywebview.api.save_settings(snapshot);}).then(function(r){
+    if(r && r.error_code)throw new Error(errMsg(r));
+    if(version===settingsSaveVersion)settingsUI.setError('');
+  }).catch(function(err){
+    if(version!==settingsSaveVersion)return;
+    var message=t('settings.saveFailed',{error:String(err.message || err)});settingsUI.setError(message);if(!settingsUI.isOpen())status(message,true);
   });
+  return settingsSaveQueue;
 }
 
 /* ---------- i18n(2b 轮):error_code → 文案 + 语言切换 ---------- */
 var ERROR_BUTTON = { emptyLibrary: 'scan.button', attachmentMissing: 'export.button' };
 var vaultName = '';             // 启动时收下;applyLang 重写真实 tooltip 用
+function setVaultName(name){
+  vaultName = name;
+  var launcher = document.getElementById('vault-name');
+  launcher.querySelector('.vault-label').textContent = name || '…';
+  launcher.title = t('vault.tooltip', { name: vaultName });
+}
 var treeScrollRestore = null;   // 一次性滚动恢复:renderTree 消费(每条 route 路径都会走到)
 var mainScrollRestore = null;   // 同步视图(home/about/settings)的主区滚动恢复
 var langScrollRestore = null;   // 附件视图(异步渲染)的主区滚动恢复,renderAttachView 消费
@@ -195,7 +340,7 @@ function errMsg(r){
   if (ERROR_BUTTON[code]) params.button = t(ERROR_BUTTON[code]);
   var msg = t(key, params);
   if (key === 'error.internal' && detail) msg += ': ' + detail;   // 透传外框:detail 原样附下
-  return msg;
+  return msg+operationWarning(r);
 }
 
 /* 遍历四种 data-i18n* 属性。data-i18n 一律 textContent;
@@ -207,6 +352,7 @@ function applyI18nDom(){
   document.querySelectorAll('[data-i18n-title]').forEach(function(el){
     el.title = t(el.getAttribute('data-i18n-title'));
   });
+  document.getElementById('btn-project-search').setAttribute('aria-label',t('project.title'));
   document.querySelectorAll('[data-i18n-placeholder]').forEach(function(el){
     el.placeholder = t(el.getAttribute('data-i18n-placeholder'));
   });
@@ -225,6 +371,7 @@ function applyI18nDom(){
 function applyLang(){
   i18nSetLang(SETTINGS.lang);
   applyI18nDom();
+  catalogUI.sidebar();
   syncFoldBtn();
   syncSortBtn();
   var id = decodeURIComponent(location.hash.replace(/^#/, ''));
@@ -234,6 +381,8 @@ function applyLang(){
   else mainScrollRestore = mainEl.scrollTop;
   route();
   if (mainScrollRestore != null){ mainEl.scrollTop = mainScrollRestore; mainScrollRestore = null; }
+  if(settingsUI.isOpen())settingsUI.refresh();
+  projectSearchUI.refresh();
 }
 
 /* ---------- 左栏时间树 ---------- */
@@ -256,9 +405,10 @@ function openAncestors(uuid){   // active 祖先自动展开:进对话时写开 
   var src = c.source || 'claude';
   var ym = (c.created_at || '').slice(0, 7) || UNKNOWN_YM;
   var y = ym === UNKNOWN_YM ? ym : ym.slice(0, 4);
-  treeOpen['s|' + src] = true;
-  treeOpen['y|' + src + '|' + y] = true;
-  treeOpen[src + '|' + ym] = true;
+  var opened = q ? searchTreeOpen : treeOpen;
+  opened['s|' + src] = true;
+  opened['y|' + src + '|' + y] = true;
+  opened[src + '|' + ym] = true;
 }
 function locateLevel(src, year, ym){   // 定位器→侧栏逐级联动:只写开选到的层,不清其他展开态,不动主区
   if (q){                              // 拍板①:定位隐式清空搜索(只清 q 与输入框)
@@ -266,6 +416,8 @@ function locateLevel(src, year, ym){   // 定位器→侧栏逐级联动:只写�
     input.value = '';
     ++searchSeq;                       // 作废在飞搜索,防旧响应回刷过滤态
     searchHits = null;
+    searchSrc = '';
+    searchTreeOpen = {};searchTreeQuery = '';
   }
   setCollapsed(false);                 // 侧栏收起(手动/窄窗)时先展开,滚动高亮才有落点
   var newChain = ['s|' + src];         // 钻取式:链只开到所选层,深度严格对应(点平台不露月)
@@ -297,21 +449,78 @@ function locateLevel(src, year, ym){   // 定位器→侧栏逐级联动:只写�
     head.classList.remove('loc-flash');
   }, { once: true });
 }
+function renderSearchMeta(baseHits){
+  if (!searchMeta) return;
+  if (!q || searchHits === null){
+    searchSrc = '';
+    searchMeta.hidden = true;
+    searchMeta.replaceChildren();
+    return;
+  }
+  var counts = {};
+  baseHits.forEach(function(l){
+    var s = l.source || 'claude';
+    counts[s] = (counts[s] || 0) + 1;
+  });
+  if (searchSrc && !counts[searchSrc]) searchSrc = '';
+  var srcs = Object.keys(counts).sort();
+  var html = '<span class="search-hit-count">' + esc(t('search.hitCount', { n: baseHits.length })) + '</span>';
+  if (srcs.length > 1){
+    html += '<div class="search-filter-pills" role="group" aria-label="' + esc(t('search.filterPlatform')) + '">' +
+      '<button type="button" class="search-pill' + (!searchSrc ? ' active' : '') + '" data-search-src="" aria-pressed="' + String(!searchSrc) + '">' +
+      esc(t('search.filterAll')) + ' ' + baseHits.length + '</button>' +
+      srcs.map(function(s){
+        var active = searchSrc === s;
+        return '<button type="button" class="search-pill' + (active ? ' active' : '') + '" data-search-src="' + esc(s) + '" aria-pressed="' + String(active) + '">' +
+          esc(sourceLabel(s)) + ' ' + counts[s] + '</button>';
+      }).join('') + '</div>';
+  }
+  searchMeta.innerHTML = html;
+  searchMeta.hidden = false;
+  searchMeta.querySelectorAll('[data-search-src]').forEach(function(btn){
+    btn.onclick = function(){
+      searchSrc = btn.dataset.searchSrc || '';
+      renderTree();
+    };
+  });
+}
 function renderTree(){
-  var flt = LIST.filter(function(l){
+  var sidebarError=catalogUI.sidebarError();
+  if(sidebarError){
+    if(searchMeta){searchMeta.hidden=true;searchMeta.replaceChildren();}
+    tree.innerHTML='<section class="t-empty sidebar-load-error" role="alert"><p>'+esc(t('sidebar.loadFailed'))+'</p><p>'+esc(t('sidebar.loadKept'))+'</p><button type="button" class="set-btn sidebar-load-retry"'+(busy?' disabled':'')+'>'+esc(t('sidebar.reload'))+'</button><details><summary>'+esc(t('sidebar.reason'))+'</summary><pre class="sidebar-load-reason">'+esc(sidebarError)+'</pre></details></section>';
+    tree.querySelector('.sidebar-load-retry').onclick=function(){
+      if(busy)return;
+      if(importRefreshRetry){importRefreshRetry();return;}
+      var focused=document.activeElement===this,route=location.hash;
+      lockButtons(true);renderTree();
+      Promise.resolve().then(catalogUI.reloadSidebar).catch(function(){status(t('sidebar.loadFailed'),true);}).finally(function(){
+        var restore=focused&&location.hash===route&&document.activeElement===document.body;
+        lockButtons(false);renderTree();
+        if(restore)(tree.querySelector('.sidebar-load-retry') || input).focus({preventScroll:true});
+      });
+    };
+    return;
+  }
+  var baseHits = LIST.filter(function(l){
     // null 放行全集:窗口期(q 非空∧命中集在飞)q 的每个读者(:220 展开/:270 noMatch/本行)
     // 行为都恰好正确——「刚敲字、结果未到」本就该是全集;不押 renderTree 谁在窗口期调
-    return !q || searchHits === null || searchHits[l.uuid] === 1;
+    return catalogUI.filter(l) && (!q || searchHits === null || searchHits[l.id || l.uuid] === 1);
   });
+  renderSearchMeta(baseHits);
+  var flt = (q && searchSrc)
+    ? baseHits.filter(function(l){ return (l.source || 'claude') === searchSrc; })
+    : baseHits;
   var by = buildTree(flt);
-  var srcs = Object.keys(by).sort();      // 平台组恒字母序,不随排序 toggle 翻
+  var srcs = catalogUI.sources(Object.keys(by));
+  srcs.forEach(function(src){if(!by[src])by[src]={};});      // 平台组恒字母序,不随排序 toggle 翻
   // v0.9 批C尾 问题2 甲案(Stone 2026-07-12):single 特例已删——单平台也渲染组头。
   // 旧行为(单 source 省组头)曾造成:单独导入一家无平台大条目(现象)+ 定位器平台钮
   // 联动静默空操作(locateLevel 查 s| 组头 null 即 return)+ 侧栏/定位器行为矛盾,一改治三。
   var dir = sortDesc ? -1 : 1;            // 年/月/对话三层同源同向,不会错乱
   function cmp(a, b){ return a < b ? -dir : a > b ? dir : 0; }
   function isOpen(key){
-    return q ? (treeOpen[key] !== false)   // 搜索态:默认展开,手动折叠(显式 false)能覆盖
+    return q ? (searchTreeOpen[key] !== false) // 独立搜索折叠；新有效关键词重新展开。
              : (treeOpen[key] === true);   // 非搜索态:默认全收,手动展开才开
   }
   var h = '';
@@ -333,8 +542,8 @@ function renderTree(){
           esc(ym === UNKNOWN_YM ? t('tree.unknownTime') : ym) +
           ' <span class="t-cnt">' + items.length + '</span></div><div class="t-items">';
         items.forEach(function(c){
-          months += '<div class="t-item' + (c.uuid === currentUuid ? ' active' : '') +
-            '" data-id="' + c.uuid + '" title="' + esc(c.name) + '">' +
+          months += '<div class="t-item' + ((c.id || c.uuid) === currentUuid ? ' active' : '') +
+            '" data-id="' + esc(c.id || c.uuid) + '" title="' + esc(c.name) + '">' +
             '<span class="t-date">' + esc(fmtMD(c.created_at)) + '</span>' +
             '<span class="t-name">' + esc(c.name) + '</span></div>';
         });
@@ -353,25 +562,30 @@ function renderTree(){
     });
     var skey = 's|' + src;
     h += '<div class="t-group t-src' + (isOpen(skey) ? '' : ' closed') + '" data-key="' + esc(skey) + '">' +
-      '<div class="t-head"><span class="t-arrow">▾</span>' + esc(SOURCE_LABEL[src] || src) + '</div>' +
+      '<div class="t-head"><span class="t-arrow">▾</span>' +
+      ('<button type="button" class="source-base'+(src==='claude'?' claude-base':'')+(catalogUI.allSelected(src)?' active':'')+'" aria-pressed="'+String(catalogUI.allSelected(src))+'" data-source-base="'+esc(src)+'"'+(src==='claude'?' data-claude-base':'')+'>' + esc(catalogUI.sourceName(src)) + '</button>' + catalogUI.tabs(src)) + '</div>' +
       '<div class="t-items">' + inner + '</div></div>';
   });
-  if (!h){
-    h = '<div class="t-empty">' + (q ? t('tree.noMatch', { q: esc(q) })
-                                     : t('tree.emptyLib', { button: t('scan.button') })) + '</div>';
+  if (!flt.length){
+    var content = catalogUI.hasContent();
+    var emptyKey = content === null ? 'common.loading' : q ? 'tree.noMatch'
+      : !content ? 'tree.emptyLib' : LIST.length ? 'tree.emptyScope' : 'tree.noConversations';
+    h += '<div class="t-empty">' + t(emptyKey, {q:esc(q),button:t('scan.button')}) + '</div>';
   }
   tree.innerHTML = h;
+  catalogUI.bindTabs(tree);
   tree.querySelectorAll('.t-head').forEach(function(el){
     el.addEventListener('click', function(){
       var g = el.parentElement;
       var closed = !g.classList.contains('closed');
       g.classList.toggle('closed', closed);
-      treeOpen[g.getAttribute('data-key')] = !closed;
+      (q ? searchTreeOpen : treeOpen)[g.getAttribute('data-key')] = !closed;
       syncFoldBtn();
     });
   });
   tree.querySelectorAll('.t-item').forEach(function(el){
     el.addEventListener('click', function(){
+      projectRead=null;refreshConversationSearch(false);
       location.hash = el.getAttribute('data-id');
     });
   });
@@ -385,7 +599,8 @@ function renderTree(){
 function renderLocator(){
   if (!LIST.length) return '';
   var by = buildTree(LIST);
-  var srcs = Object.keys(by).sort();   // 动态生成:有几个平台长几个,零占位
+  var srcs = catalogUI.sources(Object.keys(by));
+  srcs.forEach(function(src){if(!by[src])by[src]={};});   // 动态生成:有几个平台长几个,零占位
   if (locSrc && !by[locSrc]){ locSrc = null; locYear = null; locMonth = null; }   // 拍板③:重绘校验,切片失效即重置
   if (locYear && (!locSrc || !by[locSrc][locYear])) locYear = null;
   if (locMonth && (!locSrc || !locYear || !by[locSrc][locYear] || !by[locSrc][locYear][locMonth])) locMonth = null;
@@ -473,8 +688,10 @@ function renderHome(){
     '<div class="home-lockup">' +
     '<img id="app-logo" src="' + lockup + '" alt="' + APP_NAME_EN + ' ' + APP_NAME + '">' +
     '</div>';
-  if (!LIST.length){   // 空库引导保留(馆藏卡已删:篇数/时间已由定位器计数承担)
-    h += '<div class="home-card">' + t('home.emptyGuide', { button: t('scan.button') }) + '</div>';
+  if (!LIST.length){
+    var content = catalogUI.hasContent();
+    h += '<div class="home-card">' + t(content === null ? 'common.loading'
+      : content ? 'home.materialsGuide' : 'home.emptyGuide', {button:t('scan.button')}) + '</div>';
   }
   h += renderLocator();   // 时间轴定位器:馆藏卡与操作台之间(空库时自身返回空串)
   // 首页操作台(V0.3 二批搬家;v0.9 批D 甲案:导出钮开合胶囊选择行,每级可停)
@@ -490,7 +707,7 @@ function renderHome(){
          '<div class="hc-title">' + t('export.rangeLabel') + '</div>' +
          '<div class="loc-row">' +
          '<button class="loc-btn' + (!exportSel.src ? ' on' : '') + '" data-exp-all="1">' + t('export.rangeAll') + '</button>';
-    Object.keys(buildTree(LIST)).sort().forEach(function(s){
+    catalogUI.exportSources().forEach(function(s){
       h += '<button class="loc-btn' + (exportSel.src === s ? ' on' : '') + '" data-exp-src="' + esc(s) + '">' +
            esc(SOURCE_LABEL[s] || s) + '</button>';
     });
@@ -510,8 +727,8 @@ function renderHome(){
       });
       h += '</div>';
     }
-    h += '<div class="loc-row">' +
-         '<button id="btn-export-go" class="toolbtn" title="' + esc(t('export.tip', { scope: selScopeLabel() })) + '">' + t('export.start') + '</button>' +
+    h += '<p class="export-preview" id="export-preview" aria-live="polite"></p><div class="loc-row">' +
+         '<button id="btn-export-go" class="toolbtn" disabled title="' + esc(t('export.tip', { scope: selScopeLabel() })) + '">' + t('export.start') + '</button>' +
          '<button id="btn-export-cancel" class="toolbtn">' + t('export.cancelSel') + '</button></div></div>';
   }
   app.innerHTML = h + '</div>';
@@ -552,24 +769,134 @@ function renderHome(){
     });
     document.getElementById('btn-export-cancel').addEventListener('click', function(){
       exportSel = null;
+      exportPreview=null;++exportPreviewSeq;
       renderHome();
     });
+    loadExportPreview();
   }
   bindLocator();
 }
 
+function hasGeminiUI(){return true;}
+function geminiTime(value){
+  var date=new Date(value);
+  var text=Number.isNaN(date.getTime())?value:date.toLocaleString(SETTINGS.lang==='en'?'en-US':'zh-CN',{hour12:false});
+  return '<time datetime="'+esc(value)+'" title="'+esc(value)+'">'+esc(text)+'</time>';
+}
+function geminiCounts(counts,group){
+  var keys=Object.keys(counts || {});
+  return keys.filter(function(key){return Number.isSafeInteger(counts[key]);}).map(function(key){
+    return t('gemini.count.'+group+'.'+key)+' '+counts[key];
+  }).join(' · ');
+}
+function geminiFile(b){
+  var state=b.gemini_reference.status;
+  var label=esc(b.name);
+  return '<div class="attach">📎 '+(b.saved?'<a href="#" class="att" data-saved="'+esc(b.saved)+'">'+label+'</a>':label)+
+    ' · '+esc(t('gemini.file.'+state))+'</div>';
+}
+function geminiLinks(links){
+  return links.map(function(link){
+    return '<li><a href="#'+esc(link.id)+'" data-gemini-conversation>'+esc(link.key)+'</a></li>';
+  }).join('');
+}
+function bindAttachmentLinks(routeId){
+  app.querySelectorAll('a.att').forEach(function(a){
+    a.onclick=function(ev){
+      ev.preventDefault();backCtx={uuid:routeId,scroll:mainEl.scrollTop};
+      location.hash='a/'+encodeURIComponent(a.dataset.saved);
+    };
+  });
+}
+
+function convToMarkdown(c){
+  var lines = ['# ' + (c.name || t('project.untitled'))];
+  var meta = [sourceLabel(c.source || 'claude') + ' · ' + catalogUI.accountName(c.account_id)];
+  if (c.created_at) meta.push(fmtDate(c.created_at));
+  if (c.updated_at && c.updated_at !== c.created_at) meta.push(fmtDate(c.updated_at));
+  lines.push('', '> ' + meta.join(' · '), '');
+  (c.messages || []).forEach(function(m){
+    var heading = m.sender === 'human' ? '## Me' : '## ' + sourceLabel(c.source || 'claude');
+    var parts = [];
+    (m.blocks || []).forEach(function(b){
+      if (b.t === 'text'){
+        var txt = b.gemini_html ? b.gemini_html.markdown : b.text;
+        if (txt) parts.push(txt);
+      } else if (b.t === 'thinking' && b.text){
+        parts.push('<details>\n<summary>' + t('conv.thinking') + '</summary>\n\n' + b.text + '\n</details>');
+      } else if (b.t === 'tool'){
+        parts.push('> 🔧 ' + (b.name || 'tool'));
+      } else if (b.t === 'created_file'){
+        parts.push('> 📎 ' + (basename(b.path) || b.saved || 'file') + (b.description ? ' — ' + b.description : ''));
+      } else if (b.t === 'artifact'){
+        parts.push('> 🎨 artifact: ' + (b.saved || b.name || 'artifact'));
+      } else if (b.t === 'file'){
+        parts.push('> 📎 ' + (b.name || b.saved || 'file'));
+      }
+    });
+    (m.atts || []).forEach(function(n){ parts.push('> 📎 ' + n); });
+    if (parts.length) lines.push(heading, '', parts.join('\n\n'), '');
+  });
+  return lines.join('\n').trim() + '\n';
+}
+function fallbackCopyText(text){
+  var ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  var ok = false;
+  try { ok = document.execCommand('copy'); } catch (ignore) {}
+  ta.remove();
+  return ok;
+}
+function copyConvMarkdown(c){
+  var md = convToMarkdown(c);
+  var done = function(ok){ status(t(ok ? 'conv.copied' : 'conv.copyFailed'), !ok); };
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(md).then(function(){ done(true); }, function(){ done(fallbackCopyText(md)); });
+  } else {
+    done(fallbackCopyText(md));
+  }
+}
+function exportSingleConversation(id){
+  if (busy || !id || !window.pywebview || typeof window.pywebview.api.export_project_md !== 'function') return;
+  lockButtons(true);
+  status(t('export.running'));
+  window.pywebview.api.export_project_md([id]).then(function(r){
+    lockButtons(false);
+    if (r && r.cancelled){ status(t('common.cancelled') + operationWarning(r)); return; }
+    if (!r || r.error_code){ status(t('export.failed', { error: errMsg(r) }), true); return; }
+    showExportResult(r);
+  }).catch(function(err){ lockButtons(false); status(String(err), true); });
+}
+
 function renderConvBody(c){
-  var h = '<h1 class="conv-title">' + esc(c.name) + '</h1>' +
-          '<div class="conv-meta">' + fmtDate(c.created_at) +
-          (c.updated_at ? ' ' + t('conv.updatedAt', { date: fmtDate(c.updated_at) }) : '') + '</div>';
+  var dates=[];
+  if(c.created_at)dates.push(fmtDate(c.created_at));
+  if(c.updated_at)dates.push(t('conv.updatedAt', { date: fmtDate(c.updated_at) }).replace(/^·\s*/,''));
+  var h = '<header class="conv-header"><h1 class="conv-title' + (c.source==='gemini'?' gemini-title':'') + '">' + esc(c.name) + '</h1>' +
+          '<div class="conv-meta">' + (dates.length?'<span class="conv-dates">'+dates.join(' · ')+'</span>':'') +
+          '<span class="reader-source">' + catalogUI.badge(c) + '</span>' +
+          '<span class="conv-actions"><button type="button" class="set-btn conv-copy-btn" data-conv-copy>' + esc(t('conv.copyMarkdown')) + '</button>' +
+          '<button type="button" class="set-btn conv-export-btn" data-conv-export' + (busy ? ' disabled' : '') + '>' + esc(t('conv.exportSingle')) + '</button></span></div></header>';
   (c.messages || []).forEach(function(m){
     var body = '';
+    var images=m.local_images || {};
     (m.blocks || []).forEach(function(b){
-      if (b.t === 'text') body += renderMd(b.text);
+      if (b.t === 'text') {
+        var text = c.source === 'gemini' && !b.gemini_html
+          ? '<p class="gemini-plain">' + esc(b.text) + '</p>'
+          : renderMd(b.gemini_html ? b.gemini_html.markdown : b.text, images, c.source === 'gemini');
+        body += '<div class="conv-text">' + text + '</div>';
+      }
       else if (b.t === 'thinking')
-        body += '<details class="think"><summary>' + t('conv.thinking') + '</summary><div>' +
-                renderMd(b.text) + '</div></details>';
+        body += '<details class="think"><summary>' + t('conv.thinking') + '</summary><div class="conv-text">' +
+                renderMd(b.text, images) + '</div></details>';
       else if (b.t === 'tool') body += '<div class="tool">🔧 ' + esc(b.name) + '</div>';
+      else if (b.history_reference)
+        body += '<div class="attach">📎 ' + esc(b.name || basename(b.path) || t('conv.attachmentLabel')) + ' · ' + esc(t('claude.referenceMissing')) + '</div>';
       else if (b.t === 'created_file'){
         // {link} 是 <a> HTML 片段、{desc} 已内嵌 esc——t() 不转义正是为了这里(§7.1.1)
         var fLink = '<a href="#" class="att" data-saved="' + esc(b.saved || '') + '">' +
@@ -580,46 +907,81 @@ function renderConvBody(c){
       else if (b.t === 'artifact')
         body += '<div class="attach">🎨 artifact → <a href="#" class="att" data-saved="' +
                 esc(b.saved || '') + '">' + esc(b.saved || '') + '</a></div>';
+      else if (b.t === 'file'){
+        if(b.user_confirmed && images[b.source_url]===b.saved && b.saved)return;
+        if(b.gemini_reference)body+=geminiFile(b);
+        else body += '<div class="attach">📎 ' + (b.saved ? '<a href="#" class="att" data-saved="' + esc(b.saved) + '">' + esc(b.name) + '</a>' :
+          esc(b.name) + ' · ' + esc(t(b.claude_reference?'claude.referenceMissing':'grok.missingFile'))) + '</div>';
+      }
     });
     (m.atts || []).forEach(function(n){
       body += '<div class="attach">' + t('conv.attachment', { name: esc(n) }) + '</div>';
     });
+    var refs = (m.grok && m.grok.cited_web_search_results || []).filter(function(r){return r && typeof r.url === 'string' && /^https?:\/\//i.test(r.url);});
+    if(refs.length)body += '<details class="grok-references"><summary>' + t('grok.references') + '</summary><ul>' + refs.map(function(r){
+      return '<li><a href="' + esc(r.url) + '">' + esc(r.title || r.url) + '</a></li>';
+    }).join('') + '</ul></details>';
+    if(c.source==='gemini' && m.gemini && ['not_exported','no_visible_content','media_only'].includes(m.gemini.reply_state))body+='<p class="gemini-state">'+esc(t('gemini.'+m.gemini.reply_state))+'</p>';
     if (body) h += '<div class="msg ' + (m.sender === 'human' ? 'human' : 'assistant') + '">' + body + '</div>';
   });
+  if(c.source==='gemini'){
+    var metadata=c.gemini || {};
+    if((metadata.unassigned_files || []).length)h+='<section class="gemini-evidence"><h2>'+esc(t('gemini.unassigned'))+'</h2>'+metadata.unassigned_files.map(geminiFile).join('')+'</section>';
+  }
   return h;
 }
 
 function renderConvView(uuid){
+  var request = ++viewSeq;
+  currentUuid = null; currentConv = null; currentSummary = '';
   app.innerHTML = '<div class="empty">' + t('common.loading') + '</div>';
   window.pywebview.api.get_conversation(uuid).then(function(c){
+    if (request !== viewSeq) return;
     if (!c){ renderHome(); return; }
+    if (c.error_code){app.textContent=errMsg(c);return;}
     currentUuid = uuid;
+    currentConv = c;
+    if(!projectRead || projectRead.id!==uuid)catalogUI.reveal(c);
+    currentSummary = c.summary || '';
     openAncestors(uuid);
     app.innerHTML = renderConvBody(c);
     // 📎 → 记下现场,跳附件页(#a/ 路由)
-    app.querySelectorAll('a.att').forEach(function(a){
-      a.addEventListener('click', function(ev){
-        ev.preventDefault();
-        backCtx = { uuid: uuid, scroll: mainEl.scrollTop };
-        location.hash = 'a/' + encodeURIComponent(a.getAttribute('data-saved'));
-      });
-    });
+    bindAttachmentLinks(uuid);
+    var copyBtn = app.querySelector('[data-conv-copy]');
+    if (copyBtn) copyBtn.onclick = function(){ copyConvMarkdown(c); };
+    var exportBtn = app.querySelector('[data-conv-export]');
+    if (exportBtn) exportBtn.onclick = function(){ exportSingleConversation(c.id || uuid); };
     // 从附件页返回 → 恢复离开时的阅读位置;否则回顶
-    if (backCtx.uuid === uuid && backCtx.scroll){
-      mainEl.scrollTop = backCtx.scroll;
+    var returning = backCtx.uuid === uuid;
+    var returnScroll = returning ? backCtx.scroll : 0;
+    if (returning){
       backCtx = { uuid: null, scroll: 0 };
     } else {
       mainEl.scrollTop = 0;
     }
+    refreshConversationSearch(!returning);
+    if(returning)mainEl.scrollTop=returnScroll;
     renderTree();   // 刷新左栏高亮
+    restoreImportPosition(uuid);
   });
 }
 
+function refreshConversationSearch(scroll){
+  if (!currentUuid || !app.querySelector('.conv-title')) return;
+  var project=projectRead && projectRead.id===currentUuid;
+  conversationSearch.update(project?projectRead.query:q, {id:currentUuid, summary:currentSummary,
+    label:project?t('project.readQuery',{q:projectRead.query}):'',
+    hit:project || (searchHitsQuery === q && searchHits && searchHits[currentUuid] === 1),
+    scroll:scroll});
+}
+
 function renderAttachView(saved){
+  var request = ++viewSeq;
   app.innerHTML = '<div class="empty">' + t('common.loading') + '</div>';
   window.pywebview.api.read_attachment(saved).then(function(r){
+    if (request !== viewSeq) return;
     var backHref = '#' + (backCtx.uuid || '');
-    var head = '<a class="back" href="' + backHref + '">' + t('attach.back') + '</a>';
+    var head = '<a class="back" href="' + esc(backHref) + '">' + t(backCtx.geminiAccount?'gemini.backToActivities':'attach.back') + '</a>';
     if (!r){ app.innerHTML = head + '<div class="att-err">⚠️ ' + t('common.noBackend') + '</div>'; return; }
     if (r.error_code){
       app.innerHTML = head + '<div class="att-err" style="margin-top:14px">⚠️ ' +
@@ -628,6 +990,7 @@ function renderAttachView(saved){
     }
     if (r.kind === 'binary'){   // 不占主区:外部打开并自动退回对话
       window.pywebview.api.open_attachment(saved).then(function(r2){
+        if(request!==viewSeq)return;
         if (r2 && r2.error_code) status(errMsg(r2), true);
         else status(t('attach.openedExternal', { name: r.name || saved }));
         history.back();
@@ -647,6 +1010,7 @@ function renderAttachView(saved){
     langScrollRestore = null;
     currentUuid = null;
     renderTree();
+    restoreImportPosition('a/'+saved);
   });
 }
 
@@ -665,54 +1029,47 @@ function renderAbout(){
   renderTree();
 }
 
-function renderSettings(){
-  currentUuid = null;
-  function btn(k, v, label){
-    return '<button class="set-btn' + (SETTINGS[k] === v ? ' on' : '') +
-           '" data-k="' + k + '" data-v="' + v + '">' + label + '</button>';
-  }
-  app.innerHTML =
-    '<div class="panel"><h2>' + t('settings.title') + '</h2>' +
-    '<div class="set-row"><span class="set-label">' + t('settings.theme') + '</span>' +
-    btn('theme', 'warm', t('theme.warm')) + btn('theme', 'coolgray', t('theme.coolgray')) +
-    btn('theme', 'celadon', t('theme.celadon')) + btn('theme', 'almond', t('theme.almond')) +
-    btn('theme', 'mistblue', t('theme.mistblue')) + btn('theme', 'mauve', t('theme.mauve')) + '</div>' +
-    '<div class="set-row"><span class="set-label">' + t('settings.fontsize') + '</span>' +
-    btn('fontsize', 'small', t('fontsize.small')) + btn('fontsize', 'medium', t('fontsize.medium')) +
-    btn('fontsize', 'large', t('fontsize.large')) + '</div>' +
-    // 语言下拉(§7.3):选项恒用该语言自身的自称「中文/English」,不进 I18N(两语言下同形)
-    '<div class="set-row"><span class="set-label">' + t('settings.language') + '</span>' +
-    btn('lang', 'zh', '中文') + btn('lang', 'en', 'English') + '</div>' +
-    '<p style="color:var(--muted);font-size:13px">' + t('settings.note') + '</p></div>';
-  app.querySelectorAll('.set-btn').forEach(function(b){
-    b.addEventListener('click', function(){
-      var k = b.getAttribute('data-k');
-      SETTINGS[k] = b.getAttribute('data-v');
-      applySettings();
-      saveSettings();
-      if (k === 'lang') applyLang();   // 语言:整站重译+状态保护重渲染(route 会重画本面板)
-      else renderSettings();           // 刷新选中态
-    });
-  });
-  renderTree();
-}
-
 /* ---------- 路由(四种 hash:空/uuid/a/附件/about/settings) ---------- */
 function route(){
+  if(vaultUI && vaultUI.context()){
+    var token=vaultUI.context(),saved=history.state;
+    if(saved && saved.vaultContext && saved.vaultContext!==token)
+      history.replaceState({vaultContext:token},'',location.pathname+location.search);
+    else history.replaceState(Object.assign({},saved||{},{vaultContext:token}),'',location.href);
+  }
   if (!window.pywebview) return;
+  var requested=decodeURIComponent(location.hash.replace(/^#/,''));
+  // Old 1.6 activity routes redirect cleanly to home.
+  if(requested.slice(0,2)==='g/'){
+    requested='';
+    history.replaceState(history.state,'',location.pathname+location.search);
+  }
+  if(requested==='settings'){
+    history.replaceState(vaultUI && vaultUI.context()?{vaultContext:vaultUI.context()}:null,'','#'+settingsLastRoute);
+    if(!app.children.length){renderHome();renderTree();}
+    settingsUI.open();return;
+  }
+  settingsLastRoute=requested;
+  if(!isImportRoute(requested))importReturn=null;
+  if(importRestore && importRestore.id!==requested)importRestore=null;
+  ++viewSeq;
+  currentUuid = null; currentConv = null; currentSummary = '';
   // v0.9 批D 收尾(Stone 形式修正 3):视图切换即收提示条——首页的导入/导出结果条
   // 不跟进阅读/设置视图(点 × 之外的第二条出路;同一视图内的 status() 不受影响)
-  statusbar.hidden = true;
-  var id = decodeURIComponent(location.hash.replace(/^#/, ''));
-  if (id === 'about') renderAbout();
-  else if (id === 'settings') renderSettings();
+  ++statusSeq;importRefreshRetry=null;statusbar.hidden = true;
+  var id = requested;
+  if(projectRead && id!==projectRead.id && id.slice(0,2)!=='a/')projectRead=null;
+  catalogUI.leave(id);
+  if (catalogUI.render(id,q)) { /* Catalog views reuse the same Markdown and search navigator. */ }
+  else if (id === 'about') renderAbout();
   else if (id.slice(0, 2) === 'a/') renderAttachView(id.slice(2));
-  else if (id && byId[id]) renderConvView(id);
+  else if (id && byId[id]) renderConvView(byId[id].id || id);
   else { renderHome(); renderTree(); }
+  if(id.slice(0,2)!=='a/' && !(id && byId[id]))restoreImportPosition(id);
   // 高亮同步:首页导航项 + ?/⚙(toggle 关闭时随之熄灭)
   document.getElementById('nav-home').classList.toggle('active', !id);
   document.getElementById('btn-help').classList.toggle('active', id === 'about');
-  document.getElementById('btn-settings').classList.toggle('active', id === 'settings');
+  document.getElementById('btn-settings').classList.toggle('active', settingsUI.isOpen());
 }
 
 /* ---------- 侧栏收缩(手动 + 窄窗自动) ---------- */
@@ -731,24 +1088,38 @@ setCollapsed(mq.matches);
 /* 搜索(D1a):后端 Api.search 接管匹配,前端只产针(trim+toLowerCase,旧分工不变)。
    非空键入不立即重渲染,响应到达才重渲(防抖 50ms + 往返 ≈52ms);
    失败规格:searchHits 保持原值、树不动,statusbar 报错,下一次击键自愈。 */
-function doSearch(qq){
+function doSearch(qq,quiet){
+  if(searchTimer){clearTimeout(searchTimer);searchTimer=null;}
   var seq = ++searchSeq;
-  window.pywebview.api.search(qq).then(function(uuids){
-    if (seq !== searchSeq) return;   // 过期响应,丢弃(不是后到覆盖先到)
+  catalogUI.search(qq);
+  return window.pywebview.api.search(qq).then(function(uuids){
+    if (seq !== searchSeq || qq !== q) return;   // 旧归档或旧关键词的响应不覆盖当前结果。
+    if (searchTreeQuery !== qq){searchTreeOpen = {};searchTreeQuery = qq;}
     searchHits = {};
+    searchHitsQuery = qq;
     (uuids || []).forEach(function(u){ searchHits[u] = 1; });
     renderTree();
+    refreshConversationSearch(false);
+    catalogUI.highlight(qq,false);
   }).catch(function(e){
-    if (seq !== searchSeq) return;   // 过期错误同样丢弃
-    status(String(e), true);         // 先例:onMerge/onExport 的 catch 同款
+    if (seq !== searchSeq || qq !== q) return;   // 过期错误同样丢弃
+    if(!quiet)status(String(e), true);
+    return {search_warning:true};    // A failed search never reverses a completed import.
   });
 }
 input.addEventListener('input', function(){
+  projectRead=null;
   q = input.value.trim().toLowerCase();
+  refreshConversationSearch(true);
+  catalogUI.highlight(q,true);
   if (searchTimer) clearTimeout(searchTimer);
   if (!q){                 // 空查询:不发请求,本地即时回全集(与旧行为同构)
     ++searchSeq;           // 作废在飞请求
     searchHits = null;
+    searchHitsQuery = '';
+    searchSrc = '';
+    searchTreeOpen = {};searchTreeQuery = '';
+    catalogUI.search('');
     renderTree();
     return;
   }
@@ -756,6 +1127,11 @@ input.addEventListener('input', function(){
     if (!window.pywebview) return;   // 纪律:api 只在 pywebviewready 后
     doSearch(q);
   }, 50);
+});
+input.addEventListener('keydown', function(ev){
+  if (ev.key === 'Enter' && q && (currentUuid || location.hash.indexOf('r%2F') !== -1 || location.hash.indexOf('#r/') === 0) && conversationSearch.move(ev.shiftKey ? -1 : 1)){
+    ev.preventDefault();
+  }
 });
 document.getElementById('nav-home').addEventListener('click', function(){
   location.hash = '';
@@ -775,14 +1151,14 @@ btnFold.addEventListener('click', function(){
   if (tree.querySelector('.t-group:not(.closed)')){   // 有展开 → 全折叠
     if (q){   // B 案:搜索态写显式 false,才能压过「搜索默认展开」真收起
       tree.querySelectorAll('.t-group').forEach(function(g){
-        treeOpen[g.getAttribute('data-key')] = false;
+        searchTreeOpen[g.getAttribute('data-key')] = false;
       });
     } else {  // 非搜索态:清空≡默认全收,不留 false 残留污染后续搜索的默认展开
       treeOpen = {};
     }
   } else {                                            // 全折叠 → 全展开(1426 全铺,预期行为)
     tree.querySelectorAll('.t-group').forEach(function(g){
-      treeOpen[g.getAttribute('data-key')] = true;
+      (q ? searchTreeOpen : treeOpen)[g.getAttribute('data-key')] = true;
     });
   }
   renderTree();
@@ -819,35 +1195,213 @@ document.getElementById('btn-help').addEventListener('click', function(){
   togglePanel('about');
 });
 document.getElementById('btn-settings').addEventListener('click', function(){
-  togglePanel('settings');
+  settingsUI.open();
+});
+document.getElementById('btn-project-search').addEventListener('click', function(){
+  if(window.pywebview)projectSearchUI.open();
 });
 
 /* 扫描合并 / 导出 md(V0.3 二批:挂载点搬到首页,逻辑原样;写库锁见 lockButtons) */
+function onNewClaudeAccount(label){
+  if (busy) return;
+  lockButtons(true);
+  var button = app.querySelector('.new-account-form button');
+  if (button) button.disabled = true;
+  status(t('scan.running'));
+  diagnosticCall('scan_new_claude_account',[label]).then(importResultHandler())
+    .catch(function(e){status(String(e),true);lockButtons(false);})
+    .finally(function(){if(button && button.isConnected)button.disabled=busy;});
+}
+function onImportTarget(options){
+  if(busy)return;
+  lockButtons(true);status(t('scan.running'));
+  diagnosticCall('scan_import',[options]).then(importResultHandler())
+    .catch(function(e){status(String(e),true);lockButtons(false);});
+}
 function onMerge(){
   lockButtons(true);   // 写库期间双按钮全锁
   status(t('scan.running'));
-  window.pywebview.api.scan_and_merge().then(function(r){
-    if (r && r.cancelled){ status(t('common.cancelled')); lockButtons(false); return; }
+  if(typeof window.pywebview.api.scan_import==='function'){
+    diagnosticCall('scan_import',[]).then(importResultHandler()).catch(function(e){status(String(e),true);lockButtons(false);});return;
+  }
+  catalogUI.chooseImport().then(function(aid){
+    if (aid === null){lockButtons(false);status(t('common.cancelled'));return;}
+    return diagnosticCall('scan_and_merge',[aid]).then(importResultHandler());
+  }).catch(function(e){ status(String(e), true); lockButtons(false); });
+}
+
+function importResultHandler(){
+  var version=statusSeq,origin=location.hash;
+  function current(){return version===statusSeq && origin===location.hash;}
+  return function handleMergeResult(r){
+    if(r && r.needs_accounts){
+      return catalogUI.chooseTargets(r).then(function(result){
+        if(!result){
+          var api=window.pywebview.api;
+          return (typeof api.cancel_import_plan==='function'?api.cancel_import_plan(r.token):Promise.resolve({cancelled:true})).then(function(report){status(report.error_code?errMsg(report):t('common.cancelled')+operationWarning(report));lockButtons(false);});
+        }
+        return diagnosticCall('commit_import_plan',[r.token,result.choices,result.shared_confirmed]).then(handleMergeResult);
+      }).catch(function(e){status(String(e),true);lockButtons(false);});
+    }
+    if (r && r.needs_download){
+      window.BackupDialog.open(r, handleMergeResult, function(){ lockButtons(false); status(t('backup.deferred')); });
+      return;
+    }
+    if (r && r.cancelled){ status(t('common.cancelled')+operationWarning(r)); lockButtons(false); return; }
     if (!r || r.error_code){
-      status(t('scan.failed', { error: errMsg(r) }), true);
+      if(current()){
+        status(t('scan.failed', { error: errMsg(r) }), true);
+        showDiagnosticNotice(r && r.diagnostic_report);
+      }
       lockButtons(false);
       return;
     }
-    window.pywebview.api.get_conversations().then(function(list){
-      setList(list);
-      renderTree();
-      status(t('scan.result', { added: r.added, updated: r.updated,
-                                skipped: r.skipped, total: r.total }));
+    return refreshArchive().then(function(refresh){
+      // A partial refresh keeps its import page/target until the user chooses what to do next.
+      // A dismissed notice or a user route change also cancels automatic navigation.
+      if(current()){
+        if(!refresh.warnings.length)catalogUI.finishImport(r.account_id || '');
+        showImportResult(r,refresh);
+      }
       lockButtons(false);
       if (!location.hash) renderHome();   // 馆藏卡数字与按钮态一并刷新
-    });
-  }).catch(function(e){ status(String(e), true); lockButtons(false); });
+    }).catch(function(e){if(current())showImportResult(r,{warnings:['view']});lockButtons(false);});
+  };
+}
+
+function showDiagnosticNotice(value){
+  var previous=statusMsg.querySelector('.diagnostic-notice');if(previous)previous.remove();
+  if(!value)return;
+  var key=value.state==='saved' && value.saved===true && value.report_id?'homeSaved':
+    value.state==='generating'?'homeGenerating':
+    value.state==='failed'?(value.error_code==='diagnosticSaveFailed'?'homeSaveFailed':'homeGenerateFailed'):null;
+  if(!key)return;
+  var note=document.createElement('span');note.className='diagnostic-notice'+(key==='homeSaved'?' saved':value.state==='failed'?' failed':'');
+  note.setAttribute('role','status');note.textContent=t('diag.'+key);statusMsg.appendChild(note);
+}
+var activeDiagnosticWatch=null;
+function diagnosticContext(){return vaultUI?vaultUI.context():'';}
+function diagnosticCall(method,args){
+  return window.DiagnosticProgress.run(function(){var api=window.pywebview.api;return api[method].apply(api,args || []);});
+}
+window.DiagnosticProgress={run:function(invoke){
+  if(activeDiagnosticWatch)activeDiagnosticWatch.stop();
+  var watch={version:statusSeq,origin:location.hash,context:diagnosticContext(),operation:null,inflight:false,active:true,timer:null};
+  watch.current=function(){return watch.active && watch.version===statusSeq && watch.origin===location.hash && watch.context===diagnosticContext();};
+  watch.stop=function(){watch.active=false;clearInterval(watch.timer);if(activeDiagnosticWatch===watch)activeDiagnosticWatch=null;};
+  activeDiagnosticWatch=watch;
+  async function poll(){
+    if(!watch.current()){watch.stop();return;}if(watch.inflight)return;
+    var api=window.pywebview.api;if(typeof api.get_diagnostic_status!=='function')return;
+    watch.inflight=true;
+    try{
+      var s=await api.get_diagnostic_status();if(!watch.current() || !s || !s.operation_id)return;
+      if(!watch.operation && (s.state==='collecting' || s.state==='generating'))watch.operation=s.operation_id;
+      if(watch.operation!==s.operation_id || s.state!=='generating' || !s.import_failed)return;
+      var key='compat.code.'+s.import_issue;
+      status(t('scan.failed',{error:window.i18nHas(key)?t(key):t('error.invalidBackup')}),true,true);
+      showDiagnosticNotice(s);
+    }catch(ignore){}finally{watch.inflight=false;}
+  }
+  watch.timer=setInterval(poll,180);
+  return Promise.resolve().then(invoke).then(function(r){
+    if(watch.current() && r && r.error_code){status(t('scan.failed',{error:errMsg(r)}),true,true);showDiagnosticNotice(r.diagnostic_report);}
+    watch.stop();
+    if(r && r.diagnostic_report)window.dispatchEvent(new Event('mca-diagnostics-changed'));
+    return r;
+  },function(error){watch.stop();throw error;});
+}};
+
+function showImportResult(report,refresh){
+  var warnings=refresh.warnings || [],parts=warnings.map(function(kind){return t('scan.refresh'+kind[0].toUpperCase()+kind.slice(1));});
+  var message=formatImportResult(report);
+  if(!warnings.length){status(message);return;}
+  var split=message.indexOf('\n'),summary=split<0?message:message.slice(0,split),details=split<0?'':message.slice(split+1);
+  status(summary+'\n'+t('scan.refreshWarning',{parts:parts.join(t('scan.refreshSeparator'))}),true);
+  var version=statusSeq,button=document.createElement('button');button.type='button';button.className='set-btn import-refresh-retry';
+  button.textContent=t('scan.refreshRetry');statusMsg.appendChild(document.createElement('br'));statusMsg.appendChild(button);
+  if(details)statusMsg.appendChild(document.createTextNode('\n'+details));
+  importRefreshRetry=button.onclick=function(){
+    if(busy || version!==statusSeq || !button.isConnected)return;
+    button.disabled=true;button.textContent=t('scan.refreshing');lockButtons(true);
+    // Only read APIs are used here. The committed import report stays authoritative.
+    refreshArchive().then(function(result){if(version===statusSeq)showImportResult(report,result);})
+      .catch(function(){if(version===statusSeq)showImportResult(report,{warnings:['view']});})
+      .finally(function(){lockButtons(false);});
+  };
+}
+
+function formatImportResult(r){
+  var lines = [t('scan.result', r)+operationWarning(r)];
+  if (Number.isSafeInteger(r.attachments) && r.attachments > 0) lines.push(t('scan.attachments', { n: r.attachments }));
+  if(r.duplicate_backups)lines.push(t('import.duplicateResult',{n:r.duplicate_backups}));
+    if (r.changelog_warning) lines.push(t('scan.changelogWarning', { error: r.changelog_warning }));
+  (r.import_report || []).forEach(function(report){
+    if(report.grok_assets)lines.push(t('grok.assets',report.grok_assets));
+    lines.push(t('scan.source', { path: report.path }));
+    lines.push(t(report.manifest === 'checked' ? 'scan.manifestChecked' : 'scan.manifestUnchecked'));
+    if (report.files && report.files.length) lines.push(t('scan.files', { files: report.files.join(', ') }));
+    if (report.skipped && report.skipped.length) lines.push(t('scan.skippedFiles', { files: report.skipped.join(', ') }));
+  });
+  var ignored = r.ignored_blocks || {};
+  if (r.supplements) Object.keys(r.supplements).forEach(function(kind){
+    lines.push(t('catalog.importCounts',{kind:t('catalog.' + kind),added:r.supplements[kind].added,updated:r.supplements[kind].updated,skipped:r.supplements[kind].skipped}));
+  });
+  if (r.unmatched_projects || r.unmatched_memories) lines.push(t('catalog.unmatched',{conversations:r.unmatched_projects || 0,memories:r.unmatched_memories || 0}));
+  var counts = Object.keys(ignored).sort().map(function(k){ return k + '×' + ignored[k]; });
+  if (counts.length) lines.push(t('scan.ignored', { blocks: counts.join(', ') }));
+  return lines.join('\n');
+}
+function operationWarning(r){
+  return r && r.operation_log_warning?'\n'+t('operations.warning',{error:r.operation_log_warning}):'';
+}
+function formatExportResult(r){
+  function count(key){var value=r[key];return Number.isSafeInteger(value) && value>=0?value:0;}
+  var text=t('export.materialResult',{conversations:count('conversations'),projects:count('projects'),
+    documents:count('documents'),memories:count('memories'),notes:count('attachment_notes'),
+    attachments:count('attachments'),path:r.path || ''});
+  return text+(count('gemini_events')?'\n'+t('gemini.exportEvents',{n:r.gemini_events}):'')+
+    operationWarning(r)+(r.export_history_warning?'\n'+t('export.historyWarning',{error:r.export_history_warning}):'');
+}
+function openExportResult(report){
+  return window.pywebview.api.open_export_result(report.export_token).then(function(r){
+    if(!r || r.error_code)throw new Error(errMsg(r));return r;
+  });
+}
+function showExportResult(report,message){
+  status(formatExportResult(report)+(message?'\n'+message:''));
+  if(!report.export_token)return;
+  var button=document.createElement('button');button.type='button';button.className='set-btn export-open-result';button.textContent=t('export.openThis');
+  button.onclick=function(){button.disabled=true;openExportResult(report).then(function(r){showExportResult(report,t('export.opened',{path:r.path}));})
+    .catch(function(error){showExportResult(report,String(error));});};
+  statusMsg.appendChild(document.createElement('br'));statusMsg.appendChild(button);
 }
 /* v0.9 批D(Stone 更正后规格 2026-07-12):单一「导出文件」按钮 + 胶囊选择流(甲案)。
    点导出钮展开范围行(复用定位器 loc-btn 胶囊语言):全部/平台 → 年 → 月,每级可停;
    「开始导出」才弹保存框,「取消」收起零动作。exportSel 与定位器选中态完全解耦。
    后端甲案不变:前端只传意图,子集由后端从真相源自筛。 */
 var exportSel = null;   // null=选择行收起;{src,year,month} 每级可 null(=该级全量)
+var exportPreview=null,exportPreviewSeq=0;
+function formatExportPreview(value,scope){
+  return t('export.previewScope',{scope:scope})+'\n'+t('export.previewItems',value)+
+    (value.gemini_events?'\n'+t('gemini.exportEvents',{n:value.gemini_events}):'')+
+    ((value.attachment_notes || value.attachments)?'\n'+t('export.previewAttachments',{notes:value.attachment_notes,attachments:value.attachments}):'');
+}
+function updateExportPreview(){
+  var node=document.getElementById('export-preview'),button=document.getElementById('btn-export-go');if(!node || !exportSel)return;
+  var p=exportPreview,ready=p && p.key===JSON.stringify(selOpts()) && !p.pending && !p.error;
+  node.textContent=!p || p.pending?t('export.previewLoading'):p.error || formatExportPreview(p.value,selScopeLabel());
+  button.disabled=busy || !ready;
+}
+function loadExportPreview(){
+  var opts=selOpts(),key=JSON.stringify(opts);
+  if(exportPreview && exportPreview.key===key){updateExportPreview();return;}
+  var seq=++exportPreviewSeq;exportPreview={key:key,pending:true};updateExportPreview();
+  Promise.resolve().then(function(){return window.pywebview.api.preview_export(opts);}).then(function(r){
+    if(seq!==exportPreviewSeq || !exportSel)return;
+    exportPreview={key:key,pending:false,value:r,error:!r || r.error_code?errMsg(r):''};updateExportPreview();
+  }).catch(function(error){if(seq===exportPreviewSeq && exportSel){exportPreview={key:key,pending:false,error:String(error)};updateExportPreview();}});
+}
 function selOpts(){
   if (!exportSel || !exportSel.src) return { scope: 'all' };
   if (exportSel.month) return { scope: 'month', src: exportSel.src, ym: exportSel.month };
@@ -884,9 +1438,13 @@ function expMonths(src, year){
 }
 function onExport(){   // 导出钮 = 开合选择行
   exportSel = exportSel ? null : { src: null, year: null, month: null };
+  exportPreview=null;++exportPreviewSeq;
   renderHome();
 }
 function doExport(opts){
+  if(busy || !exportPreview || exportPreview.pending || exportPreview.error || exportPreview.key!==JSON.stringify(opts))return;
+  opts=Object.assign({},opts,{preview_fingerprint:exportPreview.value.fingerprint});
+  exportPreview=null;++exportPreviewSeq;
   exportSel = null;      // 开始导出即收起选择行(renderHome 在 then 分支之外先行重绘)
   renderHome();
   lockButtons(true);
@@ -894,19 +1452,44 @@ function doExport(opts){
   window.pywebview.api.export_md(opts).then(function(r){
     lockButtons(false);
     // 取消片段与 onMerge 同型(少一处分叉);上行已先解锁,此处 lockButtons(false) 为幂等重复
-    if (r && r.cancelled){ status(t('common.cancelled')); lockButtons(false); return; }
-    if (!r || r.error_code){ status(t('export.failed', { error: errMsg(r) }), true); return; }
-    status(t('export.result', { md: r.md, attachments: r.attachments, path: r.path }));
+    if (r && r.cancelled){ status(t('common.cancelled')+operationWarning(r)); lockButtons(false); return; }
+    if (!r || r.error_code){
+      if(r && r.error_code==='exportPreviewChanged'){exportSel={src:opts.src || null,year:opts.year || (opts.ym?(opts.ym===UNKNOWN_YM?UNKNOWN_YM:opts.ym.slice(0,4)):null),month:opts.ym || null};renderHome();}
+      status(t('export.failed', { error: errMsg(r) }), true); return;
+    }
+    showExportResult(r);
   }).catch(function(e){ status(String(e), true); lockButtons(false); });
 }
 
 /* ---------- 启动 ---------- */
 window.addEventListener('hashchange', route);
+var vaultUI=VaultUI.create({t:t,esc:esc,error:errMsg,status:status,version:APP_VERSION,busy:function(){return busy;},
+  renamed:setVaultName,
+  changed:function(result){
+    // A new document discards all reader/search/import/selection state and old promises.
+    if(result.retained_path)sessionStorage.setItem('vault-move-notice',JSON.stringify({context:result.context,path:result.retained_path}));
+    vaultUI.retire(result.context);
+    history.replaceState({vaultContext:result.context},'',location.pathname+location.search);
+    location.reload();
+  }});
+function chooseStartupVault(initial){
+  lockButtons(true);
+  return window.pywebview.api.get_settings().then(function(prefs){
+    if(prefs){['theme','fontsize','lang'].forEach(function(key){if(prefs[key])SETTINGS[key]=prefs[key];});}
+    applySettings();i18nSetLang(SETTINGS.lang);
+    return vaultUI.open({required:true,initial:initial});
+  });
+}
 window.addEventListener('pywebviewready', function(){
+  vaultUI.install();
   // vault 就位是一切数据 Api 的前置(链序即契约,违反即缺陷)。
   // 源码态/已有 config → 后端直返 ok,现行为零变;冻结态首跑 → 后端弹框:
   // 取消时后端已 destroy 关窗(本链静默终止);建区失败如实报 statusbar 后停,不摆空壳数据。
   window.pywebview.api.ensure_vault().then(function(v){
+    if(v && v.needs_vault)return chooseStartupVault(v);
+    return v;
+  }).then(function(v){
+    if(v && v.context)vaultUI.use(v.context);
     if (!v || v.ok !== true){
       if (v && v.error_code) status(errMsg(v), true);
       return null;   // cancelled:窗口已被后端销毁,链到此为止
@@ -916,10 +1499,7 @@ window.addEventListener('pywebviewready', function(){
       if (s.theme) SETTINGS.theme = s.theme;
       if (s.fontsize) SETTINGS.fontsize = s.fontsize;
       if (s.lang) SETTINGS.lang = s.lang;
-      vaultName = s.vault_name || '';
-      var vn = document.getElementById('vault-name');
-      vn.textContent = '📁 ' + APP_NAME_EN;                      // 品牌单一来源(A 案)
-      vn.title = t('vault.tooltip', { name: vaultName });         // 真实 vault 名进 tooltip
+      setVaultName(s.vault_name || '');
     }
     applySettings();
     i18nSetLang(SETTINGS.lang);
@@ -929,10 +1509,13 @@ window.addEventListener('pywebviewready', function(){
     return window.pywebview.api.get_conversations();
   }).then(function(list){
     setList(list);
+    return catalogUI.reload();
+  }).then(function(){
     lockButtons(false);
     renderTree();
     route();
+    var moved=sessionStorage.getItem('vault-move-notice');if(moved){sessionStorage.removeItem('vault-move-notice');try{var notice=JSON.parse(moved);if(notice.context===vaultUI.context())status(t('vault.moveDone',{path:notice.path}));}catch(ignore){}}
   });
-  });   // ← ensure_vault 链闭合(B3)
+  }).catch(function(err){status(String(err),true);lockButtons(true);});   // Archive errors remain visible; never continue as an empty library.
 });
 })();

@@ -1,0 +1,11 @@
+{
+  "export_format": "synthetic_claude_manifest_v0",
+  "note": "FICTIONAL fixture — not a real Anthropic export",
+  "files": [
+    {
+      "name": "conversations-000.zip",
+      "url": "https://example.invalid/placeholder/conversations-000.zip",
+      "size": 846
+    }
+  ]
+}

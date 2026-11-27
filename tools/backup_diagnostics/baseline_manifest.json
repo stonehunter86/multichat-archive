@@ -1,0 +1,15 @@
+{
+  "build_id": "20261028-import-ui-141",
+  "source_sha256": {
+    "v2/core.py": "0efe253b75cb6a2fc8c99f107e4a54bad59c3ec9ff69704f29b01690ef366c40",
+    "v2/catalog.py": "1192817c4dcad312824274a2d0af239b01f5b30c5fe5ee54cdd90ad5f8ed46dd"
+  },
+  "functions": [
+    "_build_main_chain",
+    "_clean_message",
+    "text",
+    "_memory_rows"
+  ],
+  "project_loop_from": "catalog.load_supplements",
+  "baseline_sha256": "605e86deaca534f7550babc6e18b457872683c335e54a0bfc6ca9c763bda7b4c"
+}

@@ -1,0 +1,43 @@
+[
+  {
+    "uuid": "conv-old-cccc-1111-2222-333333333333",
+    "name": "Old-style Claude minimal",
+    "summary": "",
+    "created_at": "2026-01-01T00:00:00.000000Z",
+    "updated_at": "2026-01-01T00:00:01.000000Z",
+    "chat_messages": [
+      {
+        "uuid": "old-h1",
+        "text": "old hello",
+        "content": [
+          {
+            "type": "text",
+            "text": "old hello"
+          }
+        ],
+        "sender": "human",
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "updated_at": "2026-01-01T00:00:00.000000Z",
+        "attachments": [],
+        "files": [],
+        "parent_message_uuid": null
+      },
+      {
+        "uuid": "old-a1",
+        "text": "old reply",
+        "content": [
+          {
+            "type": "text",
+            "text": "old reply"
+          }
+        ],
+        "sender": "assistant",
+        "created_at": "2026-01-01T00:00:01.000000Z",
+        "updated_at": "2026-01-01T00:00:01.000000Z",
+        "attachments": [],
+        "files": [],
+        "parent_message_uuid": "old-h1"
+      }
+    ]
+  }
+]
