@@ -31,8 +31,26 @@ def safe_url(value):
     return value if u.scheme in ('http', 'https') and u.netloc else ''
 
 
-def has_file_data(block):
-    return block.get('data_b64') is not None or bool(block.get('saved') and block.get('sha256'))
+def has_file_data(block, attachments_dir=None):
+    if block.get('data_b64') is not None:
+        return True
+    saved = block.get('saved')
+    if not (isinstance(saved, str) and saved and block.get('sha256')):
+        return False
+    if attachments_dir is None:
+        return True
+    if '/' in saved or '\\' in saved or ':' in saved or saved in ('.', '..'):
+        return False
+    expected_size = block.get('bytes')
+    bases = [Path(attachments_dir)]
+    if bases[0].name == 'attachments':
+        bases.append(bases[0].parent / 'md' / 'attachments')
+    for base in bases:
+        candidate = base / saved
+        if candidate.is_file() and not candidate.is_symlink() and not candidate.is_junction():
+            if expected_size is None or candidate.stat().st_size == expected_size:
+                return True
+    return False
 
 
 def file_digest(block, attachments_dir=None):
@@ -43,16 +61,17 @@ def file_digest(block, attachments_dir=None):
     return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
-def can_enrich(new, old):
+def can_enrich(new, old, attachments_dir=None):
     """Upgrade already imported equal-revision records without changing their text."""
     def transcript(c):
         return [(m.get('uuid'), m.get('parent_uuid'), m.get('sender'), m.get('created_at'),
                  [b for b in m.get('blocks', []) if b.get('t') != 'file'], m.get('grok')) for m in c['messages']]
-    def recovered(c):
+    def recovered(c, att_dir=None):
         return {b.get('asset_id') for m in c['messages'] for b in m.get('blocks', [])
-                if b.get('t') == 'file' and has_file_data(b)}
-    return (transcript(new) == transcript(old) and recovered(new) >= recovered(old) and
-            (old.get('grok', {}).get('import_version', 0) < 3 or recovered(new) > recovered(old)))
+                if b.get('t') == 'file' and has_file_data(b, att_dir)}
+    new_rec, old_rec = recovered(new), recovered(old, attachments_dir)
+    return (transcript(new) == transcript(old) and new_rec >= old_rec and
+            (old.get('grok', {}).get('import_version', 0) < 3 or new_rec > old_rec))
 
 
 def confirm_local_link(message, url, name, data):
@@ -81,7 +100,10 @@ def carry_confirmed_links(new, old, attachments_dir=None):
             if block.get('t') == 'file' and block.get('user_confirmed') and block.get('source_url'):
                 url = block['source_url']
                 if any('](' + url + ')' in b.get('text', '') for b in message.get('blocks', []) if b.get('t') == 'text'):
-                    data = file_bytes(block, attachments_dir)
+                    try:
+                        data = file_bytes(block, attachments_dir)
+                    except BackupValidationError:
+                        data = None
                     if data is not None:
                         confirm_local_link(message, url, block['name'], data)
                     elif block.get('saved') and not any(b.get('source_url') == url for b in message['blocks']):

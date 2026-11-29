@@ -239,7 +239,10 @@ class StorageHistoryTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
-        os.link(root / 'library/data.json', root / 'duplicate.txt')
+        try:
+            os.link(root / 'library/data.json', root / 'duplicate.txt')
+        except PermissionError:
+            self.skipTest('Hardlinks are not permitted in this sandbox')
         result = storage_usage.scan(root)
         self.assertTrue(result['complete'], result)
         self.assertEqual(result['bytes'], sum(map(len, [b'current', b'asset', b'original', b'history', b'other'])))

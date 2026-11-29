@@ -55,7 +55,7 @@ class CoverageTests(unittest.TestCase):
         self.assertNotIn('PRIVATE', preview['markdown'])
         self.assertNotIn(str(self.src), preview['markdown'])
         self.assertEqual(before, {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.src.iterdir()})
-        self.assertEqual(reports.parse(preview['markdown'].encode())['diagnostic_format'], 2)
+        self.assertEqual(reports.parse(preview['markdown'].encode())['diagnostic_format'], 3)
 
     def test_directory_limit_is_separate_and_explicit(self):
         for number in range(16):
@@ -159,6 +159,14 @@ class CoverageTests(unittest.TestCase):
         doc['diagnostic_format'] = 1
         doc['structure']['scan_format'] = 2
         del doc['structure']['coverage']
+        doc['structure']['details'].pop('reference_summary', None)
+        doc['structure']['details'].pop('tool_uses', None)
+        for item in doc['structure']['details']['inventory']:
+            item.pop('ext', None)
+        doc['structure']['shapes'] = [
+            dict(r, json_type='array_length_1') if r['json_type'].startswith('array_len_') else r
+            for r in doc['structure']['shapes']
+        ]
         old_bytes = reports.render(doc)
         self.assertEqual(reports.render(reports.parse(old_bytes)), old_bytes)
 

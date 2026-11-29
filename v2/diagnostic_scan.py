@@ -71,6 +71,7 @@ class Scan:
         self.deadline = time.monotonic() + MAX_SECONDS
         self.nodes = self.bytes = self.entries = 0
         self.shapes = Counter()
+        self.array_lens = {}
         self.objects = Counter()
         self.labels = Counter()
         self.validation = Counter()
@@ -143,7 +144,17 @@ class Scan:
                 self.walk(child, child_path, depth + 1, key in DYNAMIC)
         elif isinstance(value, list):
             # All element shapes are visited subject to explicit global budgets.
-            self.add(self.shapes, (path, 'array_length_' + str(len(value))))
+            length = len(value)
+            rec = self.array_lens.get(path)
+            if rec is None:
+                if len(self.array_lens) < MAX_SHAPES:
+                    self.array_lens[path] = [length, length, 1]
+                else:
+                    self.notes['structure_groups_limited'] += 1
+            else:
+                if length < rec[0]: rec[0] = length
+                if length > rec[1]: rec[1] = length
+                rec[2] += 1
             for child in value:
                 self.walk(child, path + '[]', depth + 1)
 
@@ -597,7 +608,7 @@ class Scan:
             for identity in (name,Path(name).stem):
                 token=self.evidence.identities.get((group,'str',identity))
                 if token:item['reference']=token;break
-        file_refs={r['target'] for r in self.evidence.references if r['field']=='file_uuid' and r['target'] is not None}
+        file_refs = set(self.evidence.file_uuid_refs)
         inventory_refs={r['reference'] for r in self.evidence.inventory if r['kind'] not in ('directory','linked')}
         self.validation['file_uuid_references']=len(file_refs)
         self.validation['file_uuid_inventory_matches']=len(file_refs & inventory_refs)
@@ -621,11 +632,17 @@ class Scan:
                         registered=len(inventory.coverage), counts=dict(coverage_counts), reasons=sorted(inventory.reasons),
                         entries=inventory.coverage,
                         rejection=dict(reason=self.rejection.get('reason'), entry=rejection_entry))
-        return dict(scan_format=3,status='limited' if self.stopped or inventory.limited else 'partial' if incomplete else 'complete' if roots else 'not_started',
+        combined_shapes = dict(self.shapes)
+        for p, (lo, hi, cnt) in self.array_lens.items():
+            if len(combined_shapes) < MAX_SHAPES:
+                combined_shapes[(p, f'array_len_{lo}..{hi}')] = cnt
+            else:
+                self.notes['structure_groups_limited'] += 1
+        return dict(scan_format=4,status='limited' if self.stopped or inventory.limited else 'partial' if incomplete else 'complete' if roots else 'not_started',
                     coverage=coverage,
                     details=self.evidence.export(),
                     files=self.documents,nodes=self.nodes,bytes_read=self.bytes,
-                    shapes=[dict(path=p,json_type=t,occurrences=n) for (p,t),n in sorted(self.shapes.items())],
+                    shapes=[dict(path=p,json_type=t,occurrences=n) for (p,t),n in sorted(combined_shapes.items())],
                     objects=[dict(path=p,fields=[dict(name=k,json_type=t) for k,t in fields],occurrences=n)
                              for (p,fields),n in sorted(self.objects.items())],
                     graphs=self.graphs,

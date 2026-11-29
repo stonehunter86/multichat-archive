@@ -14,10 +14,10 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.21754120
     description: "Version DOI (release 1.1.0)"
-version: "1.7.1"
+version: "1.7.4"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/stonehunter86/multichat-archive"
-date-released: 2026-11-27
+date-released: 2026-11-29
 keywords:
   - archiving
   - chat-logs

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import stat
 
-RELEASE = '1.7.1'
+RELEASE = '1.7.4'
 STATE = '.backup-management.json'
 HASH = re.compile(r'[0-9a-f]{64}\Z')
 NAME = re.compile(r'data-([0-9a-f]{64})\.json(?:\.gz)?\Z')

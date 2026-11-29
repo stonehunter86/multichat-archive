@@ -38,7 +38,7 @@ class DiscoveryTests(unittest.TestCase):
         api,_=self.api();result=api.scan_and_merge()
         self.assertEqual(result['error_code'],'invalidBackup')
         preview=api.get_diagnostic_report();structure=preview['report']['structure']
-        self.assertEqual(structure['scan_format'],3)
+        self.assertEqual(structure['scan_format'],4)
         self.assertEqual(len([r for r in structure['files'] if r['role']=='candidate']),27)
         self.assertEqual(len([r for r in structure['details']['input_schemas'] if r['json_type']=='object']),27)
         self.assertIn('MANIFEST_FILE_LIST_ABSENT',structure['details']['reasons'])
@@ -78,9 +78,12 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(sorted((r['name'],r['occurrences']) for r in types),[('document',1),('document',1),('image',31)])
         image=next(r for r in types if r['name']=='image')
         self.assertEqual({f['name']:f['json_type'] for f in image['fields']}['source'],'null')
+        ref_sum={r['field']:r for r in structure['details']['reference_summary']}
+        self.assertEqual(ref_sum['file_uuid']['occurrences'],33)
+        self.assertEqual(ref_sum['file_uuid']['unique_targets'],1)
         refs=[r for r in structure['details']['references'] if r['field']=='file_uuid']
-        self.assertEqual(len(refs),33);self.assertEqual(len({r['target'] for r in refs}),1)
-        self.assertEqual({r['type'] for r in refs},{'image','document'})
+        self.assertGreater(len(refs),0);self.assertEqual(len({r['target'] for r in refs}),1)
+        self.assertIn('image',{r['type'] for r in refs})
         self.assertEqual(structure['validation']['selected_unknown_blocks'],0)
         self.assertNotIn('PRIVATE',json.dumps(structure))
 

@@ -200,18 +200,24 @@ class CompatibilityTests(unittest.TestCase):
         constants={node.targets[0].id:ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
                    and isinstance(node.targets[0],ast.Name) and node.targets[0].id in ('APP_VERSION','APP_BUILD_ID')}
         frontend=(ROOT/'v2/web/app.js').read_text(encoding='utf-8')
-        self.assertEqual(constants['APP_VERSION'],'1.7.1')
+        self.assertEqual(constants['APP_VERSION'],'1.7.4')
+        import backup_manager
+        self.assertEqual(backup_manager.RELEASE,constants['APP_VERSION'])
         import compat_reports
         self.assertEqual(compat_reports.machine_version(constants['APP_VERSION']),compat_reports.SOFTWARE_VERSION)
         self.assertEqual(constants['APP_BUILD_ID'],compat_reports.SOFTWARE_BUILD)
         for key,value in constants.items():
             self.assertEqual(re.search(r'var '+key+r" = '([^']+)'",frontend)[1],value)
         resource=(ROOT/'v2/packaging/test_version_info.txt').read_text(encoding='utf-8')
-        self.assertIn(constants['APP_BUILD_ID'],resource);self.assertIn('filevers=(1,7,1,0)',resource)
-        self.assertIn("'1.7.1-test'",resource)
+        self.assertIn(constants['APP_BUILD_ID'],resource);self.assertIn('filevers=(1,7,4,0)',resource)
+        self.assertIn("'1.7.4-test'",resource)
         self.assertIn('test_version_info.txt',(ROOT/'v2/packaging/MultiChatArchive-Test.spec').read_text(encoding='utf-8'))
         formal_ver=(ROOT/'v2/packaging/version_info.txt').read_text(encoding='utf-8')
-        self.assertIn("'1.7.1'",formal_ver);self.assertIn('filevers=(1, 7, 1, 0)',formal_ver)
+        self.assertIn("'1.7.4'",formal_ver);self.assertIn('filevers=(1, 7, 4, 0)',formal_ver)
+        self.assertIn(f'version: "{constants["APP_VERSION"]}"',(ROOT/'CITATION.cff').read_text(encoding='utf-8'))
+        self.assertIn(f'**Version {constants["APP_VERSION"]}**',(ROOT/'README.md').read_text(encoding='utf-8'))
+        for doc_name in ('使用说明.txt','更新记录.txt','诊断报告使用说明.md'):
+            self.assertIn(constants['APP_VERSION'],(ROOT/'v2/packaging'/doc_name).read_text(encoding='utf-8'))
         formal_spec=(ROOT/'v2/packaging/MultiChatArchive.spec').read_text(encoding='utf-8')
         runtime_mods={p.stem for p in (ROOT/'v2').glob('*.py') if p.stem not in ('app','cli')}
         for mod in sorted(runtime_mods):

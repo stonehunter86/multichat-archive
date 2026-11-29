@@ -153,7 +153,7 @@ window.VaultUI={create:function(ctx){
       '<main class="vault-manager-main"><header><img src="assets/logo-mark.svg" alt=""><h1>MultiChat Archive</h1><p class="vault-version">'+e(state && state.version || ctx.version)+'</p></header>'+
       '<section class="vault-action"><div><h2>'+e(t('vault.new'))+'</h2><p>'+e(t('vault.newDescription'))+'</p></div><button type="button" data-vault-create>'+e(t('vault.createShort'))+'</button></section>'+
       '<section class="vault-action"><div><h2>'+e(t('vault.openLocal'))+'</h2><p>'+e(t('vault.openDescription'))+'</p></div><button type="button" data-vault-open>'+e(t('vault.openShort'))+'</button></section>'+
-      '<p class="vault-legacy-note">'+e(t('vault.legacyWriter'))+'</p><p class="vault-error" role="alert"></p><div class="vault-recovery"><button type="button" data-vault-retry>'+e(t('vault.retry'))+'</button><button type="button" data-vault-recover hidden>'+e(t('vault.recover'))+'</button></div></main>';
+      '<p class="vault-error" role="alert"></p><div class="vault-recovery"><button type="button" data-vault-retry>'+e(t('vault.retry'))+'</button><button type="button" data-vault-recover hidden>'+e(t('vault.recover'))+'</button></div></main>';
     rows(dialog.querySelector('.vault-list'));
     dialog.querySelector('.vault-close').onclick=close;
     dialog.querySelector('[data-vault-create]').onclick=createForm;

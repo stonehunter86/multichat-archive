@@ -167,7 +167,7 @@ def display_accounts(library, source, state):
     result = []
     for i, a in enumerate(rows):
         label = a['label']
-        if counts[label] > 1 or re.fullmatch(r'(?:Claude|Grok|ChatGPT|DeepSeek)\s*\d+号', label, re.I):
+        if counts[label] > 1 or re.fullmatch(r'(?:Claude|Grok|ChatGPT|DeepSeek|Gemini)\s*\d+号', label, re.I):
             label = str(i + 1)
         else:
             label = re.sub(r'^(\d+)号$', r'\1', label)

@@ -18,8 +18,8 @@ from itertools import islice
 
 import compat_report_audit as audit
 
-SOFTWARE_VERSION='1.7.1'
-SOFTWARE_BUILD='20261127-171'
+SOFTWARE_VERSION='1.7.4'
+SOFTWARE_BUILD='20261129-174'
 DIAGNOSTIC_VERSION = '1.5.6-diagnostic'
 DIAGNOSTIC_BUILD = '20261120-t743-evidence-02'
 MAX_MESSAGES=100000

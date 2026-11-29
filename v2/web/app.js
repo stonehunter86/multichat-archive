@@ -5,8 +5,8 @@
    纪律:一切 window.pywebview.api 调用只发生在 pywebviewready 之后。 */
 (function(){
 'use strict';
-var APP_VERSION = '1.7.1';   // Matched by app.py; independent of archive schema.
-var APP_BUILD_ID = '20261127-171';
+var APP_VERSION = '1.7.4';   // Matched by app.py; independent of archive schema.
+var APP_BUILD_ID = '20261129-174';
 var APP_NAME = '多平台AI对话归档工具';
 var APP_NAME_EN = 'MultiChat Archive';
 var COPYRIGHT = '© 2026 Hanbai Han';   // 法定名(决策点 3,2026-07-28 落地;不译常量,零 i18n key):与 LICENSE/CITATION.cff/CIPO 全链同名(CIPO 表单体例 HAN, HANBAI 为同名异排)
@@ -125,9 +125,13 @@ marked.use({
       return esc((token && (token.raw != null ? token.raw : token.text)) || '');
     },
     link: function(token){
-      var saved=localImageLinks && localImageLinks[token.href];
-      if(!saved)return false;
-      return '<a href="#" class="att" data-saved="'+esc(saved)+'">'+this.parser.parseInline(token.tokens)+'</a>';
+      var href = String(token.href || '').trim();
+      var saved = localImageLinks && localImageLinks[token.href];
+      if (saved) return '<a href="#" class="att" data-saved="'+esc(saved)+'">'+this.parser.parseInline(token.tokens)+'</a>';
+      if (!/^https?:\/\//i.test(href) && href.charAt(0) !== '#'){
+        return '<span>'+this.parser.parseInline(token.tokens)+'</span>';
+      }
+      return false;
     },
     image: function(token){
       var label=esc(t('conv.imageNotLoaded',{name:token.text || t('attach.kindImage')}));
@@ -1021,10 +1025,7 @@ function renderAbout(){
     // 品牌行不译但模板化:两名恒定,语序随语言变(zh 中文名在前 / en 英文名在前)
     '<p>' + t('about.brandLine', { nameZh: APP_NAME, nameEn: APP_NAME_EN }) +
     '<br>' + t('about.version', { version: esc(APP_VERSION) }) +
-    '<br>' + esc(COPYRIGHT) + '</p>' +
-    // about.desc 是全表唯一 data-i18n-html 键:含 <code> 包裹的磁盘真实路径,原样不译
-    '<p style="color:var(--muted);font-size:13.5px" data-i18n-html="about.desc">' +
-    t('about.desc') + '</p></div>';
+    '<br>' + esc(COPYRIGHT) + '</p></div>';
     // about-slot 已删(v0.9 批A A-3:§5.7 不摆空壳——为不存在的功能占位,删除是回归宪法)
   renderTree();
 }

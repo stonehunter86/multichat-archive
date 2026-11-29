@@ -12,7 +12,7 @@ _MONTH = re.compile(r'[0-9]{4}-(?:0[1-9]|1[0-2])\Z')
 ACTIONS = {
     'restore_history': '还原为新仓库 / Restore as new vault',
     'import': '导入 / Import', 'export': 'MD导出 / Markdown export',
-    'project_export': '项目MD导出 / Project Markdown export',
+    'project_export': '跨库筛选MD导出 / Search & Export Markdown',
     'create_group': '新建或恢复分组 / Create or restore group',
     'rename_group': '分组改名 / Rename group', 'hide_group': '移除分组显示 / Hide group',
     'rename_account': '账号改名 / Rename account', 'hide_account': '移除账号显示 / Hide account',

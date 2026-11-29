@@ -9,8 +9,11 @@ A provider-neutral format for archiving conversations with AI assistants.
 ## 1. Status of this document
 
 This is revision 1.1 of the specification; see Appendix B for the revision history.
-It describes **schema version 1**, which is implemented and in production use by
-[MultiChat Archive](https://github.com/stonehunter86/multichat-archive).
+It describes **schema version 1** (the minimal provider-neutral core), which is implemented
+and in production use by [MultiChat Archive](https://github.com/stonehunter86/multichat-archive).
+MultiChat Archive 1.4+ extends this core to **schema version 2** (multi-account catalog,
+Grok/Gemini support, and content-addressed external attachments under `library/attachments/`);
+see [ARCHIVE-V2.md](ARCHIVE-V2.md) for the schema 2 extension details.
 
 The schema is stable. Revisions to this document may clarify wording, add
 examples, or register new values, but will not change the meaning of existing

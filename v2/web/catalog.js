@@ -8,6 +8,11 @@ window.CatalogUI = {
     var e = ctx.esc, t = ctx.t;
     var materialMarkdown = new marked.Marked({gfm:true, breaks:true, renderer:{
       html:function(token){return e(typeof token === 'string' ? token : token.raw || token.text || '');},
+      link:function(token){
+        var href = String(token.href || '').trim();
+        if (!/^https?:\/\//i.test(href) && href.charAt(0) !== '#') return '<span>' + this.parser.parseInline(token.tokens) + '</span>';
+        return false;
+      },
       image:function(token){return '<span>' + e(token.text || '') + '</span>';}
     }});
     function md(value){return materialMarkdown.parse(value);}

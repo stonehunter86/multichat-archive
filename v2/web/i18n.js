@@ -438,9 +438,10 @@ var I18N = {
     'error.unknownBlocks': '发现未知 content 块类型,未写任何文件: {detail}',
     'error.emptyLibrary': 'library/data.json 为空,请先点「{button}」',
     'error.attachmentEscape': '路径越界,拒绝打开',
+    'error.attachmentBlockedExecutable': '安全拦截：出于安全考虑，禁止直接运行可执行或脚本类附件。如需查看，请在「设置 → 存储管理」中打开附件文件夹。',
     // D1b-1:硬编码按钮名(不带 {button};app.js ERROR_BUTTON 的 attachmentMissing 映射成死映射,
     // 备案见《D1b-1-前置取证 v1》G6)。scan.button 改名时此串须同步(v0.9 批A 已兑现一次)。
-    'error.attachmentMissing': '附件不存在(可能是旧版本目录结构,或尚未点「导入文件」导入)',
+    'error.attachmentMissing': '找不到本地附件原件（可能已被外部移动/删除，或尚未导入含原件的备份）',
     'error.exportScopeEmpty': '所选范围内没有对话',
     'error.internal': '发生意外错误'
   },
@@ -855,8 +856,9 @@ var I18N = {
     'error.unknownBlocks': 'Unknown content block type found. No files were written: {detail}',
     'error.emptyLibrary': 'library/data.json is empty — click "{button}" first',
     'error.attachmentEscape': 'Path outside the attachments folder — refused',
+    'error.attachmentBlockedExecutable': 'Blocked for security: executable or script attachments cannot be launched directly. Open the attachments folder from Settings → Storage if needed.',
     // D1b-1: hardcoded button name (no {button}); keep in sync with scan.button
-    'error.attachmentMissing': 'Attachment not found (older folder layout, or run "Import Files" first)',
+    'error.attachmentMissing': 'Local attachment file is missing (it may have been moved/removed outside the app, or not yet imported with original files)',
     'error.exportScopeEmpty': 'No conversations in the selected range',
     'error.internal': 'Unexpected error'
   }
@@ -1587,9 +1589,11 @@ var storageWords={
   'history.detailCount':['对话数：{n}','Conversations: {n}'],
   'history.projects':['项目数：{n}','Projects: {n}'],
   'history.noAttachments':['不包含附件本体；缺少的附件仅保留引用。','Attachment files are not included; missing attachments remain references.'],
+  'history.attachmentsRestored':['已复制 {n} 个附件。','{n} attachment(s) copied.'],
+  'history.attachmentsMissing':['另有 {n} 个附件因原库缺失未能复制（保留引用）。','{n} attachment(s) missing in the source vault (references retained).'],
   'history.cannotRestore':['此版本属于旧版、格式不兼容或无法核实，不提供还原入口。','Restoration is unavailable for this legacy, incompatible or unverified version.'],
   'history.restore':['预览还原为新仓库','Preview restore as new vault'],
-  'history.restoreScope':['当前仓库保持不变；不复制附件。请选择其他位置的新文件夹，新库的历史版本从空开始。','The current vault remains unchanged. Attachments are not copied. Choose a new folder elsewhere; its history starts empty.'],
+  'history.restoreScope':['当前仓库保持不变；被引用的可用附件将一并复制到新仓库（原库缺失的保留引用）。请选择其他位置的新文件夹，新库的历史版本从空开始。','The current vault remains unchanged. Available referenced attachments are copied into the new vault (missing ones remain references). Choose a new folder elsewhere; its history starts empty.'],
   'history.newName':['新仓库名称','New vault name'],
   'history.defaultName':['还原仓库','Restored Vault'],
   'history.chooseAndRestore':['选择位置并还原为新仓库','Choose location and restore as new vault'],

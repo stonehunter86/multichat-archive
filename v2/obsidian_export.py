@@ -269,11 +269,12 @@ def _prefixes(library, flat=False):
 def _attachment_layout(prefix, attachments):
     width = max(2, len(str(len(attachments))))
     convname = prefix + '-' + '0' * width + '-对话.md'
+    att_prefix = prefix if len(prefix) <= 30 else (prefix[:20].rstrip(' .-') + '-' + hashlib.sha256(prefix.encode('utf-8')).hexdigest()[:8])
     notes, originals = [], []
     for num, (name, content) in enumerate(attachments, 1):
         seq = str(num).zfill(width)
         notes.append(prefix + '-' + seq + '-附件-' + component(name, 30) + '.md')
-        originals.append(Path('_files') / ('附件-' + prefix + '-' + seq + '-' + component(name, 45))
+        originals.append(Path('_files') / ('附件-' + att_prefix + '-' + seq + '-' + component(name, 40))
                          if content is not None else None)
     return convname, notes, originals
 
@@ -296,7 +297,7 @@ def plan(library, keep_thinking=True, flat=False, locations=None):
         if locations is not None:
             key = (source, conv.get('account_id') or '')
             locations[key] = Path('.') if flat else account_dirs.get(key, Path(platform))
-        attachments, bodies, reference_notes = [], [], {}
+        attachments, bodies, reference_notes, attachment_states = [], [], {}, {}
         messages=list(conv.get('messages') or [])
         if source=='gemini' and conv.get('gemini',{}).get('unassigned_files'):
             messages.append(dict(sender='unassigned',blocks=conv['gemini']['unassigned_files']))
@@ -325,7 +326,15 @@ def plan(library, keep_thinking=True, flat=False, locations=None):
                 elif kind == 'file':
                     import grok_import
                     name = str(block.get('name') or 'file.bin')
-                    content = grok_import.file_bytes(block, getattr(library, 'attachments_dir', None))
+                    had_saved = bool(block.get('saved') and block.get('sha256'))
+                    try:
+                        content = grok_import.file_bytes(block, getattr(library, 'attachments_dir', None))
+                        if content is None and had_saved:
+                            attachment_states[len(attachments) + 1] = 'missing_external'
+                    except core.BackupValidationError:
+                        content = None
+                        attachment_states[len(attachments) + 1] = 'corrupted'
+                        counts['corrupted_attachments'] = counts.get('corrupted_attachments', 0) + 1
                     attachments.append((name, content))
                     if isinstance(block.get('claude_reference'),dict):
                         reference_notes[len(attachments)]={k:block['claude_reference'][k] for k in ('type','file_uuid','title') if k in block['claude_reference']}
@@ -363,7 +372,13 @@ def plan(library, keep_thinking=True, flat=False, locations=None):
             safe_name=__import__('gemini_html').escape(name.replace('\n',' ')) if source=='gemini' else name.replace('\n',' ')
             body = '# 附件：' + safe_name + '\n\n' + link('返回对话', convname) + '\n\n'
             if content is None:
-                body += ('未找到与此引用对应的本地原件；引用信息已保留。\n' if num in reference_notes else '原件未包含在此对话备份中，仅保留文件名引用。\n')
+                att_state = attachment_states.get(num)
+                if att_state == 'corrupted':
+                    body += '本地附件原件校验失败（文件已损坏），未写入本次导出。可重新导入原备份以尝试修复。\n'
+                elif att_state == 'missing_external':
+                    body += '本地外置附件原件已缺失（库内曾有记录），未写入本次导出。可重新导入原备份以补全。\n'
+                else:
+                    body += ('未找到与此引用对应的本地原件；引用信息已保留。\n' if num in reference_notes else '原件未包含在此对话备份中，仅保留文件名引用。\n')
             else:
                 raw = originals[num - 1]
                 files[folder / raw] = content
@@ -405,7 +420,7 @@ def plan(library, keep_thinking=True, flat=False, locations=None):
         counts['attachment_notes'] += len(notes)
     files[Path('README.md')] = '# 对话归档\n\n可将此目录作为 Obsidian 仓库打开，或复制到已有仓库。文件列表选择按名称升序。\n\n平台/月份目录中，对话和附件说明页使用共同前缀；_files 保存备份中实际包含的附件。仅文件名引用会明确标记原件缺失。\n\n' + f"对话：{counts['conversations']}；附件说明页：{counts['attachment_notes']}；可还原附件：{counts['attachments']}。\n\n" + '\n'.join(index) + '\n'
     if flat:
-        files[Path('README.md')] = '# 项目对话导出\n\n本批次仅包含勾选对话；各篇对话MD集中在此文件夹，来源平台与账号保留在文件头部。附件说明页与对话相邻，原件在_files中，缺失原件如实标记。\n\n' + '\n'.join(index) + '\n'
+        files[Path('README.md')] = '# 跨库筛选对话导出\n\n本批次仅包含勾选对话；各篇对话MD集中在此文件夹，来源平台与账号保留在文件头部。附件说明页与对话相邻，原件在_files中，缺失或损坏原件如实标记。\n\n' + '\n'.join(index) + '\n'
     counts['md'] = counts['conversations'] + counts['attachment_notes']
     if getattr(library, 'catalog', {}) and not flat:
         extra_counts = _catalog_plan(library, files, conversation_paths, locations=locations)
@@ -485,6 +500,22 @@ def _catalog_plan(library, files, conversation_paths, locations=None):
     return counts
 
 
+def _windows_volume_fs(path):
+    """Return uppercase filesystem name (e.g. 'NTFS', 'EXFAT', 'FAT32') or ''."""
+    try:
+        import ctypes
+        drive = Path(path).resolve().drive
+        if not drive:
+            return ''
+        root = drive + '\\'
+        buf = ctypes.create_unicode_buffer(64)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            root, None, 0, None, None, None, buf, len(buf))
+        return buf.value.upper() if ok else ''
+    except Exception:
+        return ''
+
+
 def export_library(library, destination, keep_thinking=True, flat=False, locations=None):
     files, counts = plan(library, keep_thinking, flat=flat, locations=locations)
     destination = Path(destination)
@@ -494,14 +525,17 @@ def export_library(library, destination, keep_thinking=True, flat=False, locatio
     # Publish a complete directory; failures leave only the old snapshots intact.
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix='.mca-export-') as temp:
         if os.name == 'nt':
-            # Python's private temp-directory ACL survives rename. Restore inheritance
-            # from the user's selected export parent before creating any output files.
+            # Python's private temp-directory ACL survives rename on NTFS. Restore inheritance
+            # from the user's selected export parent before creating any output files; non-NTFS
+            # volumes (FAT32/exFAT) have no Windows ACLs and may ignore icacls failure.
             icacls = Path(os.environ['SystemRoot']) / 'System32' / 'icacls.exe'
             result = subprocess.run([str(icacls), str(temp), '/reset', '/Q'],
                                     capture_output=True, timeout=30,
                                     creationflags=subprocess.CREATE_NO_WINDOW)
             if result.returncode:
-                raise OSError('Cannot inherit export-folder permissions')
+                fs = _windows_volume_fs(temp)
+                if not fs or fs == 'NTFS':
+                    raise OSError('Cannot inherit export-folder permissions')
         stage = Path(temp) / 'snapshot'
         stage.mkdir()
         for relative, text in files.items():

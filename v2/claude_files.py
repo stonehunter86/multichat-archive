@@ -142,6 +142,7 @@ def attach(rows,folder,inputs,stats,manifest_path=None):
 
 def carry_available(new,old,attachments_dir=None):
     """A reference cannot lose already archived bytes when an export omits them."""
+    import core
     import grok_import
     existing={}
     for block in blocks(old):
@@ -149,7 +150,10 @@ def carry_available(new,old,attachments_dir=None):
         if digest is None:continue
         ref=block['claude_reference'];key=(ref['type'],ref['file_uuid'])
         if key in existing and existing[key]['sha256']!=digest:fail('conflicting archived reference')
-        data=grok_import.file_bytes(block,attachments_dir)
+        try:
+            data=grok_import.file_bytes(block,attachments_dir)
+        except core.BackupValidationError:
+            data=None
         existing[key]=dict(sha256=digest,bytes=block.get('bytes') if block.get('bytes') is not None else (len(data) if data is not None else None),
                            saved=block.get('saved'),name=block.get('name'),data=data)
     for block in blocks(new):
@@ -168,7 +172,7 @@ def carry_available(new,old,attachments_dir=None):
                     block['name']=prev['name']
 
 
-def can_enrich(new,old):
+def can_enrich(new,old,attachments_dir=None):
     import grok_import
     def _strip(block, fields):
         result=copy.deepcopy(block)
@@ -189,7 +193,7 @@ def can_enrich(new,old):
             if ob.get('t')=='file' and isinstance(ob.get('claude_reference'),dict) and nb.get('t')=='file' and isinstance(nb.get('claude_reference'),dict):
                 if _strip(ob,('saved','data_b64','sha256','bytes','name'))!=_strip(nb,('saved','data_b64','sha256','bytes','name')):
                     return False
-                if not grok_import.has_file_data(ob) and grok_import.has_file_data(nb):
+                if not grok_import.has_file_data(ob,attachments_dir) and grok_import.has_file_data(nb):
                     enriched=True
             elif ob.get('t') in ('created_file','artifact') and ob.get('t')==nb.get('t'):
                 if _strip(ob,('saved',))!=_strip(nb,('saved',)):

@@ -90,7 +90,7 @@ class OperationLogTests(unittest.TestCase):
         self.assertTrue(api.export_md()['cancelled'])
         text = self.text(api)
         self.assertEqual(text.count('## '), 4);self.assertEqual(text.count('Success'), 2)
-        self.assertIn('Project Markdown export', text);self.assertNotIn(normal['path'], text)
+        self.assertIn('Search & Export Markdown', text);self.assertNotIn(normal['path'], text)
 
     def test_sidebar_actions_summarized_archive_unchanged(self):
         lib, account = catalog.create_account(core.Archive(), 'grok', 'Secret name')

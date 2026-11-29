@@ -159,7 +159,10 @@
                     return;
                   }
                   result=check(result);
-                  feedback.textContent=t('history.restored')+' '+result.path+' · '+t('history.noAttachments');
+                  var attSummary=[];
+                  if(result.attachments_count)attSummary.push(t('history.attachmentsRestored',{n:result.attachments_count}));
+                  if(result.attachments_missing)attSummary.push(t('history.attachmentsMissing',{n:result.attachments_missing}));
+                  feedback.textContent=t('history.restored')+' '+result.path+(attSummary.length?' · '+attSummary.join(' '):'');
                   var open=document.createElement('button');
                   open.className='set-btn';
                   open.textContent=t('history.openNew');

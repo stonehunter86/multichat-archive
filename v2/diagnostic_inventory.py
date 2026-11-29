@@ -9,11 +9,23 @@ import zipfile
 MAX_ENTRIES = 10000
 MAX_DEPTH = 24
 MAX_SECONDS = 10
-FORMAT = re.compile(r'(?:export_manifest|manifest|conversation_asset_file_names|index|conversations(?:-\d+)?)\.json\Z')
+FORMAT = re.compile(
+    r'(?:export_manifest|manifest|conversation_asset_file_names|index|conversations(?:-\d+)?|'
+    r'projects(?:-\d+)?|memories(?:-\d+)?|shared_conversations|prod-grok-backend|MyActivity)\.json\Z|'
+    r'(?:MyActivity|chat)\.html\Z'
+)
+SAFE_EXT = re.compile(r'\.[a-z0-9]{1,12}\Z')
 
 
 def format_name(name):
     return name if len(name) <= 96 and FORMAT.fullmatch(name) else None
+
+
+def safe_ext(name):
+    if not name:
+        return None
+    suffix = Path(name).suffix.lower()
+    return suffix if SAFE_EXT.fullmatch(suffix) else None
 
 
 class InventoryLimit(Exception):
@@ -37,10 +49,11 @@ class Inventory:
 
     def add(self, parent, category, hint, *, size=None, name=None):
         self.check()
+        ext = None if (category in ('directory', 'linked') or hint == 'excluded') else safe_ext(name or '')
         item = dict(entry=len(self.coverage) + 1, parent=parent, kind=category,
-                    hint=hint, bytes=size, input=None, reference=None)
+                    hint=hint, bytes=size, input=None, reference=None, ext=ext)
         self.scan.evidence.inventory.append(item)
-        self.coverage.append(dict(entry=item['entry'], format_name=format_name(name or ''),
+        self.coverage.append(dict(entry=item['entry'], format_name=format_name(name or '') if hint != 'excluded' else None,
                                   content='excluded' if hint == 'excluded' else
                                   'not_applicable' if category == 'directory' else 'uninspected'))
         if name is not None and hint != 'excluded':

@@ -196,7 +196,11 @@ with r._guard,r._transaction():
     def test_nested_junction_is_rejected_before_copying_external_contents(self):
         import _winapi
         root=self.make();row=self.reg.activate(root);external=self.root/'outside';external.mkdir();(external/'keep.txt').write_bytes(b'untouched')
-        link=root/'junction';_winapi.CreateJunction(str(external),str(link))
+        link=root/'junction'
+        try:
+            _winapi.CreateJunction(str(external),str(link))
+        except PermissionError:
+            self.skipTest('Directory junctions are not permitted in this sandbox')
         parent=self.root/'target';parent.mkdir()
         with self.assertRaises(vr.VaultError):self.reg.manage('move',row['id'],parent)
         self.assertFalse((parent/root.name).exists());self.assertEqual((external/'keep.txt').read_bytes(),b'untouched')

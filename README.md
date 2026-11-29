@@ -108,8 +108,13 @@ When run from source, the repository folder itself serves as the vault; the data
 
 Then:
 
-1. Request an official data export from Claude, DeepSeek, ChatGPT, Grok, or Gemini (Google Takeout), and place it in a folder inside or outside your vault.
-2. Click **Import Files** (or the `＋` button next to a platform in the sidebar). The tool detects the platform, lets you choose or create a local account, and merges it in.
+1. Request an official data export from each platform and place the unzipped folder inside or outside your vault (e.g. under `sources/<Platform>/<account>/`):
+   - **ChatGPT**: On ChatGPT for web, open your profile menu → **Settings → Data controls → Export data → Export** → **Confirm export** (download link emailed, valid for 24 hours; Business/Enterprise workspaces cannot self-export).
+   - **Claude**: On web or desktop (mobile apps cannot export), click your initials in the lower-left → **Settings → Privacy → Export data**; choose **All** for your first export (download link emailed, valid for 24 hours).
+   - **DeepSeek**: On DeepSeek for web, open **System Settings → Data Management** and export all chat history; when ready, click **Download** directly (no email sent, link expires after 7 days).
+   - **Gemini**: Open **Google Takeout** (`takeout.google.com`) → **Deselect all** → select **My Activity** → under **All activity data included**, keep only **Gemini Apps** → under **Multiple formats**, set Activity records to **JSON** → **Next step → Create export**; unzip the archive before importing.
+   - **Grok**: On `grok.com`, open **Settings → Data Controls → Export Account Data** (redirects to your xAI account page) → under **Data**, download your account data (download link emailed).
+2. Click **Import Files** (supports selecting multiple folders at once) or the `＋` button next to a platform in the sidebar. The tool detects the platform, lets you choose or create a local account, and merges it in.
 3. Browse, search, copy/export single conversations from the reader, or use **Export Files** / **Search & Export** for batch Markdown output.
 
 Repeat as often as you like — re-merging the same export changes nothing, and merging a newer export only adds what is new.
@@ -301,12 +306,12 @@ The Munitas specification is archived separately and is independently citable:
 
 ## Status
 
-**Version 1.7.1**.
+**Version 1.7.4**.
 
 Key additions since the published 1.3.1 release:
 - **Five-platform support**: Claude (including manifest + ZIP shards, optional serial downloader, newer `Write` document attachments with re-import enrichment, and `SendUserFile`/`present_files` delivery filenames), DeepSeek, ChatGPT (including `export_manifest.json` shards), Grok (with recovered media links & search citations), and Gemini (Google Takeout Activity HTML→Markdown conversion, safe attachment matching, and multi-ID pending associations).
-- **Compact schema 2 & externalized attachments (1.7.0)**: All binary attachments live under `library/attachments/` by content hash (deduplicated across conversations, zero inline `data_b64` in `library/data.json`); Gemini merges directly into clean schema 2 without `provider_data` raw HTML bloat; legacy 1.6.x schema 3 vaults migrate losslessly on save with a protected pre-upgrade `.json.gz` snapshot.
-- **Multi-vault launcher & storage management**: Register, switch, rename, and move vaults from the bottom-left vault switcher; inspect disk usage, manage compressed `.json.gz` history retention (default 5 ordinary + protected upgrade points), and restore snapshots into independent new vaults.
-- **Refined reading, search & settings UX (1.7.0)**: Sidebar search hit counts and per-platform filter pills; **Search & Export** cross-vault dialog; single-conversation **Copy Markdown** and **Export Markdown** in the reader; consolidated **General & Appearance** settings (5 tabs total); non-disruptive sidebar account tab switching; empty new vaults with clean blank sidebar; cross-platform newly-saved attachment counts in import reports; monthly read-only operation logs and offline import diagnostic reports.
+- **Compact schema 2 & externalized attachments (1.7.0–1.7.4)**: All binary attachments live under `library/attachments/` by content hash (deduplicated across conversations, zero inline `data_b64` in `library/data.json`); incremental imports skip re-reading existing externalized attachments and degrade gracefully if an individual attachment is missing or corrupted; Gemini merges directly into clean schema 2 without `provider_data` raw HTML bloat; legacy 1.6.x schema 3 vaults migrate losslessly on save with a protected pre-upgrade `.json.gz` snapshot.
+- **Multi-vault launcher & storage management**: Register, switch, rename, and move vaults from the bottom-left vault switcher; inspect disk usage, manage compressed `.json.gz` history retention (default 5 ordinary + protected upgrade points), and restore snapshots into independent new vaults (copying available referenced attachments and materializing embedded created files).
+- **Refined reading, search, security, diagnostics & settings UX (1.7.0–1.7.4)**: Sidebar search hit counts and per-platform filter pills; **Search & Export** cross-vault dialog; single-conversation **Copy Markdown** and **Export Markdown** in the reader; consolidated **General** settings (5 tabs total); streamlined About and vault-picker screens; non-disruptive sidebar account tab switching; empty new vaults with clean blank sidebar; cross-platform newly-saved attachment counts in import reports; Markdown link protocol allowlist, executable attachment launch guard, and 256 MB ZIP/JSON read limit; monthly read-only operation logs and compact, privacy-audited offline import diagnostic reports (with native tool schema clues, MCP tool anonymization, safe file extensions, and full backward compatibility with earlier report formats).
 
 See [ARCHIVE-V2.md](ARCHIVE-V2.md) for catalog and export scope details, and [tests/README.md](tests/README.md) for the offline synthetic test suite.

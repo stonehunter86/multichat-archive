@@ -34,8 +34,8 @@ import vault_registry
 IS_FROZEN = bool(getattr(sys, "frozen", False))   # B3:PyInstaller 冻结态探测
 APP_DIR = (Path(sys.executable).resolve().parent if IS_FROZEN
            else Path(__file__).resolve().parent)   # 资源/配置锚(G1:APP_DIR 桶)
-APP_VERSION = "1.7.1"   # Matched by the frontend and Windows release resources.
-APP_BUILD_ID = "20261127-171"
+APP_VERSION = "1.7.4"   # Matched by the frontend and Windows release resources.
+APP_BUILD_ID = "20261129-174"
 
 # Data paths remain unbound until a validated vault and its external lease exist.
 # Synthetic/native checks can explicitly bind their isolated fixture.
@@ -2234,8 +2234,14 @@ class Api:
                 return target, None
         return None, "attachmentMissing"
 
+    BLOCKED_OPEN_EXTS = frozenset({
+        '.exe', '.com', '.bat', '.cmd', '.msi', '.msp', '.scr', '.hta',
+        '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.ps1', '.lnk',
+        '.reg', '.dll', '.cpl',
+    })
+
     def open_attachment(self, saved):
-        """系统默认程序打开附件(二进制/未知格式的兜底,B1 行为保留)。"""
+        """系统默认程序打开附件(二进制/未知格式的兜底,B1 行为保留;拦截高危可执行/脚本扩展名)。"""
         request_context = self._context_id
         with self._context_guard:
             if request_context != self._context_id:
@@ -2246,6 +2252,8 @@ class Api:
                 target, err = self._resolve_attachment(saved)
                 if err:
                     return {"error_code": err}
+                if target.suffix.lower() in self.BLOCKED_OPEN_EXTS:
+                    return {"error_code": "attachmentBlockedExecutable"}
                 os.startfile(str(target))
                 return {"ok": True}
             except Exception as e:
@@ -2264,8 +2272,8 @@ class Api:
             if ROOT is None:
                 return {'error_code': 'vaultRequired'}
             try:
-                u = str(url or "")
-                if not (u.startswith("http://") or u.startswith("https://")):
+                u = str(url or "").strip()
+                if not u.lower().startswith(("http://", "https://")):
                     return {"error_code": "linkBlocked"}
                 os.startfile(u)
                 return {"ok": True}
@@ -2527,6 +2535,12 @@ def _warn_if_webview2_missing():
 
 
 def main():
+    if '--rule-selftest' in sys.argv:
+        import rule_selftest
+        idx = sys.argv.index('--rule-selftest')
+        sys.argv = [sys.argv[0], sys.argv[idx + 1]] if idx + 1 < len(sys.argv) else [sys.argv[0]]
+        rule_selftest.main()
+        return
     _warn_if_webview2_missing()   # 面②:检测 + 提示,绝不阻断
     try:                          # 面①:包住建窗与 start(故障实测崩在 start,§一 堆栈)
         create_window()

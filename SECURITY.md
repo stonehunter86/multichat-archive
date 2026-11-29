@@ -1,7 +1,7 @@
 # Security
 
 MultiChat Archive stores your archive locally. Browsing, search, local imports and
-exports work offline. The development checkout adds an optional, explicitly started
+exports work offline. It also includes an optional, explicitly started
 Claude backup downloader; this document distinguishes that action from local use.
 
 ---
@@ -64,7 +64,7 @@ manifest to the chosen save folder. A download uses an exclusive `.part` file an
 publishes it without overwriting an existing file after ZIP validation. Changing
 save folders leaves originals intact. Partial files are not treated as completed ZIPs.
 
-**Changed writes preserve previous bytes.** The prior archive is saved to a compressed, content-addressed `.json.gz` backup before atomic replacement (with configurable retention and protected upgrade restore points). Unchanged saves create no backup; failed commits retain the old cache and archive. Binary attachments are externalized under `library/attachments/` by content hash and never follow symlinks or junctions.
+**Changed writes preserve previous bytes.** The prior archive is saved to a compressed, content-addressed `.json.gz` backup before atomic replacement (with configurable retention and protected upgrade restore points). Unchanged saves create no backup; failed commits retain the old cache and archive. Binary attachments are externalized under `library/attachments/` by content hash and never follow symlinks or junctions; restoring a history snapshot copies available referenced attachments from the source vault and materializes embedded created files into the new vault.
 
 **Project and memory content is read-only.** Only local labels and memberships are editable. Provider creator/account metadata, login histories and reflections are not copied into material records. Raw HTML is escaped and embedded Markdown images in material views render as text without network fetches. External links require explicit activation under the existing link policy.
 

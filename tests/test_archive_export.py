@@ -362,6 +362,12 @@ class ArchiveTests(unittest.TestCase):
         sid = re.search(r'S-1-5-[0-9-]+', identity.stdout).group(0)
         subprocess.run(['icacls.exe', str(self.root), '/grant', '*' + sid + ':(OI)(CI)R', '/Q'],
                        capture_output=True, check=True)
+        root_acl = self.root / 'root-acl.txt'
+        subprocess.run(['icacls.exe', str(self.root), '/save', str(root_acl), '/Q'],
+                       capture_output=True, check=True)
+        if sid not in root_acl.read_text(encoding='utf-16-le'):
+            self.skipTest('Explicit SID ACL grant is restricted in this sandbox')
+        root_acl.unlink()
         report = export.export_snapshot([conv()], self.root)
         acl_file = self.root / 'acl-check.txt'
         subprocess.run(['icacls.exe', report['path'], '/save', str(acl_file), '/T', '/Q'],

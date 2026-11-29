@@ -90,16 +90,16 @@ class BackupValidationError(ValueError):
 # 不同字节的 md,归档产物不得耦合界面偏好。
 SOURCE_LABEL_MD = {"claude": "Claude", "deepseek": "DeepSeek", "gpt": "ChatGPT", "grok": "Grok", "gemini": "Gemini"}
 
-ILLEGAL_FN = re.compile(r'[<>:"/\\|?*\r\n\t]')
+ILLEGAL_FN = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 # ================================================================ 工具函数
 
 def clean_filename(name: str, max_len: int = 50) -> str:
-    """清洗文件名非法字符,压缩空白,超长截断。"""
+    """清洗文件名非法字符,压缩空白,去尾随空格与点,超长截断。"""
     name = ILLEGAL_FN.sub("", name or "")
-    name = re.sub(r"\s+", " ", name).strip()
-    return name[:max_len] if name else "untitled"
+    name = re.sub(r"\s+", " ", name).strip()[:max_len].rstrip(" .")
+    return name if name else "untitled"
 
 
 def date8(iso: str) -> str:
@@ -675,7 +675,11 @@ def _selected_input_files(folder: Path, stats: Counter, manifest_path=None) -> l
     return selected
 
 
+MAX_CONVERSATION_BYTES = 256 * 1024 * 1024
+
+
 def _read_conversation_file(path: Path, snapshot=None) -> list:
+    import stat
     _reports.event('stage','decompress' if path.suffix=='.zip' else 'read')
     if path.suffix == ".zip":
         try:
@@ -688,11 +692,22 @@ def _read_conversation_file(path: Path, snapshot=None) -> list:
                 parts = member.filename.replace("\\", "/").split("/")
                 if len(parts) > 2 or any(p in ("", ".", "..") for p in parts):
                     raise BackupValidationError(f"Invalid conversation member path in {path.name}")
-                data = z.read(member)  # CRC checked while reading; no extraction to disk.
+                if member.flag_bits & 1 or stat.S_ISLNK(member.external_attr >> 16):
+                    raise BackupValidationError(f"Encrypted or linked ZIP member refused: {path.name}",code='ZIP_INVALID',stage='decompress')
+                if member.file_size > MAX_CONVERSATION_BYTES:
+                    raise BackupValidationError(f"Conversation file exceeds read limit: {path.name}",code='RESOURCE_LIMIT',stage='decompress')
+                with z.open(member) as stream:
+                    data = stream.read(MAX_CONVERSATION_BYTES + 1)
+                if len(data) > MAX_CONVERSATION_BYTES:
+                    raise BackupValidationError(f"Conversation file exceeds read limit: {path.name}",code='RESOURCE_LIMIT',stage='decompress')
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
             raise BackupValidationError(f"Unreadable or corrupt ZIP: {path.name}",code='ZIP_INVALID',stage='decompress') from None
     else:
+        if path.stat().st_size > MAX_CONVERSATION_BYTES:
+            raise BackupValidationError(f"Conversation file exceeds read limit: {path.name}",code='RESOURCE_LIMIT',stage='read')
         data = path.read_bytes()
+        if len(data) > MAX_CONVERSATION_BYTES:
+            raise BackupValidationError(f"Conversation file exceeds read limit: {path.name}",code='RESOURCE_LIMIT',stage='read')
     _reports.event('file_read',path)
     raw = _read_json(data, path.name)
     import import_engine
@@ -1003,12 +1018,12 @@ def merge_into_library(new_convs: list, base: list, account_id='') -> tuple:
             updated += 1
         elif c.get('source') == 'claude' and parse_timestamp(c.get('updated_at')) == parse_timestamp(lib[k].get('updated_at')):
             import claude_files
-            if claude_files.can_enrich(c,lib[k]):
+            if claude_files.can_enrich(c,lib[k],attach_dir):
                 lib[k]=c;updated+=1
             else:skipped+=1
         elif c.get('source') == 'grok' and parse_timestamp(c.get('updated_at')) == parse_timestamp(lib[k].get('updated_at')):
             import grok_import
-            if grok_import.can_enrich(c, lib[k]):
+            if grok_import.can_enrich(c, lib[k], attach_dir):
                 lib[k] = c
                 updated += 1
             else:
@@ -1211,24 +1226,34 @@ def validate_attachment_targets(writes, directory):
 
 def annotate_attachments(library: list) -> dict:
     """为 file / created_file / artifact 块计算落盘文件名并写进 blk['saved'],
-    返回 {文件名: 内容}。二进制 file 块按内容哈希命名,跨对话自动去重。"""
+    返回 {文件名: 内容}。二进制 file 块按内容哈希命名,跨对话自动去重;
+    已外置且无新 data_b64 的旧 file 块跳过重读,避免重复 I/O 与单个坏文件阻断导入。"""
     writes = {}
     attach_dir = getattr(library, 'attachments_dir', None)
+    def _collect_file(blk):
+        if blk.get('data_b64') is None and blk.get('saved') and blk.get('sha256'):
+            return
+        import grok_import
+        try:
+            data = grok_import.file_bytes(blk, attach_dir)
+        except BackupValidationError:
+            if blk.get('data_b64') is None:
+                return
+            raise
+        if data is not None:
+            digest = hashlib.sha256(data).hexdigest()
+            blk['sha256'] = digest
+            blk['bytes'] = len(data)
+            fn = _file_block_saved_name(blk, data, digest)
+            blk['saved'] = fn
+            writes[fn] = data
     for conv in library:
         u = hashlib.sha256(conversation_id(conv).encode()).hexdigest()[:16]
         for msg in conv.get("messages") or []:
             for blk in msg.get("blocks") or []:
                 t = blk.get("t")
                 if t == 'file':
-                    import grok_import
-                    data = grok_import.file_bytes(blk, attach_dir)
-                    if data is not None:
-                        digest = hashlib.sha256(data).hexdigest()
-                        blk['sha256'] = digest
-                        blk['bytes'] = len(data)
-                        fn = _file_block_saved_name(blk, data, digest)
-                        blk['saved'] = fn
-                        writes[fn] = data
+                    _collect_file(blk)
                 elif t == "created_file":
                     content = blk.get("file_text") or ""
                     base = str(blk.get("path") or "file.txt").replace("\\", "/").split("/")[-1]
@@ -1244,15 +1269,7 @@ def annotate_attachments(library: list) -> dict:
                     writes[fn] = content
         for blk in (conv.get('gemini') or {}).get('unassigned_files') or []:
             if blk.get('t') == 'file':
-                import grok_import
-                data = grok_import.file_bytes(blk, attach_dir)
-                if data is not None:
-                    digest = hashlib.sha256(data).hexdigest()
-                    blk['sha256'] = digest
-                    blk['bytes'] = len(data)
-                    fn = _file_block_saved_name(blk, data, digest)
-                    blk['saved'] = fn
-                    writes[fn] = data
+                _collect_file(blk)
     return writes
 
 
